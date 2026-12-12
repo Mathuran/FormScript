@@ -11,18 +11,33 @@ interface CompilerState {
   /** The last successful result. It stays available while compiling and after a failure. */
   stlBuffer: ArrayBuffer | null;
   compileMs: number | null;
-  /** What OpenSCAD printed during the last successful compile, such as warnings and echoes. */
-  stderr: string | null;
   /** Why the latest compile failed. Kept until a newer compile finishes. */
-  error: string | null;
+  failure: CompileFailure | null;
+}
+
+interface CompileFailure {
+  stderr: string;
+  /** False when OpenSCAD never got to run, so changing the code cannot help. */
+  sourceAtFault: boolean;
+}
+
+/** What became of one `compile` call. */
+export type CompileOutcome =
+  | { status: "compiled" }
+  | ({ status: "failed" } & CompileFailure)
+  /** A newer request replaced this one, or the component unmounted. */
+  | { status: "superseded" };
+
+interface Job extends CompileRequest {
+  started: boolean;
+  resolve: (outcome: CompileOutcome) => void;
 }
 
 const initialState: CompilerState = {
   isCompiling: false,
   stlBuffer: null,
   compileMs: null,
-  stderr: null,
-  error: null,
+  failure: null,
 };
 
 /**
@@ -31,8 +46,8 @@ const initialState: CompilerState = {
  */
 function createCompiler(update: (change: Partial<CompilerState>) => void) {
   let worker: Worker | null = null;
-  let running: CompileRequest | null = null;
-  let queued: CompileRequest | null = null;
+  let running: Job | null = null;
+  let queued: Job | null = null;
   let lastId = 0;
   let watchdog: ReturnType<typeof setTimeout> | undefined;
 
@@ -61,56 +76,74 @@ function createCompiler(update: (change: Partial<CompilerState>) => void) {
     watchdog = setTimeout(() => restart(message), ms);
   }
 
-  function run(request: CompileRequest) {
-    running = request;
+  function run(job: Job) {
+    running = job;
     worker ??= startWorker();
     armWatchdog(LOAD_TIMEOUT_MS, "OpenSCAD took too long to load. Check your connection.");
-    worker.postMessage(request);
+    const { id, scadCode } = job;
+    worker.postMessage({ id, scadCode } satisfies CompileRequest);
   }
 
-  /** Publish the finished request's outcome, unless a newer request has made it outdated. */
-  function settle(outcome: Partial<CompilerState>) {
+  /** Publish the finished request's result, unless a newer request has made it outdated. */
+  function settle(result: Partial<CompilerState>, outcome: CompileOutcome) {
     clearTimeout(watchdog);
+    const finished = running;
     running = null;
     if (queued) {
       const next = queued;
       queued = null;
       run(next);
+      finished?.resolve({ status: "superseded" });
     } else {
-      update({ ...outcome, isCompiling: false });
+      update({ ...result, isCompiling: false });
+      finished?.resolve(outcome);
     }
+  }
+
+  function fail(stderr: string) {
+    const failure = { stderr, sourceAtFault: running?.started ?? false };
+    settle({ failure }, { status: "failed", ...failure });
   }
 
   function restart(error: string) {
     stopWorker();
-    settle({ error });
+    fail(error);
   }
 
   function handleMessage(message: WorkerMessage) {
-    if (message.id !== running?.id) return;
+    if (!running || message.id !== running.id) return;
     if ("started" in message) {
+      running.started = true;
       armWatchdog(
         COMPILE_TIMEOUT_MS,
         `Compilation stopped after ${COMPILE_TIMEOUT_MS / 1000} seconds. Try a simpler model.`,
       );
     } else if (message.ok) {
-      const { stlBuffer, compileMs, stderr } = message;
-      settle({ stlBuffer, compileMs, stderr, error: null });
+      const { stlBuffer, compileMs } = message;
+      settle({ stlBuffer, compileMs, failure: null }, { status: "compiled" });
     } else if (message.crashed) {
       restart(message.stderr);
     } else {
-      settle({ error: message.stderr });
+      fail(message.stderr);
     }
   }
 
   return {
     compile(scadCode: string) {
-      const request = { id: String(++lastId), scadCode };
-      update({ isCompiling: true });
-      if (running) queued = request;
-      else run(request);
+      return new Promise<CompileOutcome>((resolve) => {
+        const job: Job = { id: String(++lastId), scadCode, started: false, resolve };
+        update({ isCompiling: true });
+        if (running) {
+          queued?.resolve({ status: "superseded" });
+          queued = job;
+        } else {
+          run(job);
+        }
+      });
     },
     dispose() {
+      running?.resolve({ status: "superseded" });
+      queued?.resolve({ status: "superseded" });
       running = null;
       queued = null;
       stopWorker();
@@ -118,7 +151,10 @@ function createCompiler(update: (change: Partial<CompilerState>) => void) {
   };
 }
 
-/** Compile OpenSCAD source to STL in a background worker. Only the latest request is reported. */
+/**
+ * Compile OpenSCAD source to STL in a background worker. The returned state follows the latest
+ * request only, while each `compile` call resolves with its own outcome and never rejects.
+ */
 export function useOpenScadCompiler() {
   const [state, setState] = useState(initialState);
   const compilerRef = useRef<ReturnType<typeof createCompiler> | null>(null);
@@ -133,13 +169,13 @@ export function useOpenScadCompiler() {
     };
   }, []);
 
-  const compile = useCallback((scadCode: string) => {
+  const compile = useCallback(async (scadCode: string): Promise<CompileOutcome> => {
     // A late call, such as from a debounce, must not start a worker nobody will stop.
-    if (unmountedRef.current) return;
+    if (unmountedRef.current) return { status: "superseded" };
     compilerRef.current ??= createCompiler((change) => {
       setState((previous) => ({ ...previous, ...change }));
     });
-    compilerRef.current.compile(scadCode);
+    return compilerRef.current.compile(scadCode);
   }, []);
 
   return { compile, ...state };

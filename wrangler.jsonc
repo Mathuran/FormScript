@@ -16,6 +16,6 @@
     },
   ],
   "secrets": {
-    "required": ["BETTER_AUTH_SECRET", "BETTER_AUTH_URL"],
+    "required": ["BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "OPENROUTER_API_KEY"],
   },
 }

@@ -87,6 +87,14 @@ export const rateLimit = sqliteTable(
   (table) => [index("rateLimit_lastRequest_idx").on(table.lastRequest)],
 );
 
+/** What each user's AI requests have cost so far, counted against the limit in ai-budget.ts. */
+export const aiUsage = sqliteTable("ai_usage", {
+  userId: userId().primaryKey(),
+  /** Millionths of a US dollar. Includes amounts reserved for requests still running. */
+  spentMicroUsd: integer("spentMicroUsd").notNull(),
+  updatedAt: updatedAt(),
+});
+
 export const cadModels = sqliteTable(
   "cad_models",
   {

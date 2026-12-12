@@ -15,6 +15,13 @@
       "when": 1797047356391,
       "tag": "20261212034916_add_rate_limit",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797050276236,
+      "tag": "20261212043756_add_ai_usage",
+      "breakpoints": true
     }
   ]
 }
