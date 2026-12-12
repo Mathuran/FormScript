@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useAiCad } from "../hooks/useAiCad";
 import { useOpenScadCompiler } from "../hooks/useOpenScadCompiler";
 import { parseScadParameters, updateScadParameter } from "../lib/scad-params";
+import { MAX_SELECTIONS } from "../lib/selection";
 import { MAX_TITLE_LENGTH, copyTitle, forkModel, saveModel } from "../server/models";
 import { AppHeader, headerButtonClass } from "./AppHeader";
 import { DiscardDialog } from "./DiscardDialog";
@@ -10,9 +11,13 @@ import { ParameterSliders } from "./ParameterSliders";
 import { PromptBar } from "./PromptBar";
 import { useErrorToast } from "./toast";
 import { Viewport3D } from "./Viewport3D";
+import type { ModelSelection } from "../lib/selection";
 import type { GeneratedModel } from "../server/ai-cad";
+import type { NewSelection } from "./Viewport3D";
 
 const SLIDER_DEBOUNCE_MS = 150;
+
+const NO_SELECTIONS: Array<ModelSelection> = [];
 
 export interface WorkbenchModel {
   /** Absent until the model is first saved. */
@@ -37,6 +42,10 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
   const pendingPromptRef = useRef("");
   /** The model as it was before the latest prompt, so the user can go back. */
   const [beforePrompt, setBeforePrompt] = useState<Omit<WorkbenchModel, "id"> | null>(null);
+  /** The marked parts, with the compiled model they were marked on: they fit no other. */
+  const [marked, setMarked] = useState({ on: stlBuffer, selections: NO_SELECTIONS });
+  const selections = marked.on === stlBuffer ? marked.selections : NO_SELECTIONS;
+  const promptInputRef = useRef<HTMLTextAreaElement>(null);
   const navigate = useNavigate();
   const showError = useErrorToast();
   const hydrated = useHydrated();
@@ -104,6 +113,7 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
   function changeParameter(name: string, value: number) {
     const nextCode = updateScadParameter(code, name, value);
     setCode(nextCode);
+    setMarked({ on: null, selections: NO_SELECTIONS });
     clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => void compile(nextCode), SLIDER_DEBOUNCE_MS);
   }
@@ -132,7 +142,28 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
 
   function submitPrompt(prompt: string) {
     pendingPromptRef.current = prompt;
-    return generate(prompt, code);
+    return generate(prompt, code, selections);
+  }
+
+  function addSelection(selection: NewSelection) {
+    const used = new Set(selections.map(({ id: usedId }) => usedId));
+    let next = 1;
+    while (used.has(next)) next++;
+    setMarked({ on: stlBuffer, selections: [...selections, { ...selection, id: next }] });
+    promptInputRef.current?.focus();
+  }
+
+  function removeSelection(selectionId: number) {
+    const rest = selections.filter((selection) => selection.id !== selectionId);
+    setMarked({ on: stlBuffer, selections: rest });
+    promptInputRef.current?.focus();
+  }
+
+  function whySelectingIsBlocked() {
+    if (isBusy) return "Wait for the AI to finish";
+    if (isCompiling || !stlBuffer) return "Wait for the model to compile";
+    if (selections.length >= MAX_SELECTIONS) return `Up to ${MAX_SELECTIONS} parts at a time`;
+    return null;
   }
 
   return (
@@ -194,12 +225,24 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
         onSubmit={submitPrompt}
         onCancel={reset}
         onUndo={beforePrompt ? undoPrompt : null}
+        selectionIds={selections.map((selection) => selection.id)}
+        onRemoveSelection={removeSelection}
+        inputRef={promptInputRef}
       />
 
       <section aria-label="Preview" className="studio-viewport">
         {/* Three.js needs a browser, and this also keeps it out of the server bundle. */}
         <ClientOnly>
-          <Viewport3D stlBuffer={stlBuffer} compileMs={compileMs} isCompiling={isCompiling} />
+          <Viewport3D
+            stlBuffer={stlBuffer}
+            compileMs={compileMs}
+            isCompiling={isCompiling}
+            selecting={{
+              selections,
+              onSelect: addSelection,
+              blockedReason: whySelectingIsBlocked(),
+            }}
+          />
         </ClientOnly>
       </section>
 

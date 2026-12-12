@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import {
   AmbientLight,
+  BufferAttribute,
+  BufferGeometry,
   Color,
   DirectionalLight,
   GridHelper,
@@ -16,8 +18,12 @@ import {
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { STLLoader } from "three/addons/loaders/STLLoader.js";
 import { useHighContrast } from "../lib/contrast-mode";
+import { describeView, summarizeFaces } from "../lib/selection";
+import { captureSelection, createPicker } from "../lib/viewport-pick";
+import { LassoLayer } from "./LassoLayer";
 import { Tooltip } from "./Tooltip";
-import type { BufferGeometry } from "three";
+import type { ModelSelection } from "../lib/selection";
+import type { Lasso } from "../lib/viewport-pick";
 
 /** Where the camera sits relative to the model: in front, to the right and above. Z is up. */
 const VIEW_DIRECTION = new Vector3(1, -1.4, 0.9).normalize();
@@ -61,11 +67,14 @@ function token(element: Element, name: string) {
   return new Color(getComputedStyle(element).getPropertyValue(name).trim());
 }
 
+/** A selection that has not been given its number yet. */
+export type NewSelection = Omit<ModelSelection, "id">;
+
 /**
  * Builds the Three.js scene inside `container`. Draws only when something changes. The canvas is
  * transparent, so the container's drafting grid shows behind the model.
  */
-function createViewport(container: HTMLElement, axes: SVGSVGElement) {
+function createViewport(container: HTMLElement, axes: SVGSVGElement, markers: SVGSVGElement) {
   const renderer = new WebGLRenderer({ antialias: true, alpha: true });
   const canvas = renderer.domElement;
   canvas.className = "block h-full w-full";
@@ -89,6 +98,18 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement) {
     metalness: 0.1,
     roughness: 0.6,
   });
+  // Drawn over the model's own faces, so it has to win where the two are at the same depth.
+  const highlightMaterial = new MeshStandardMaterial({
+    color: token(container, "--bp-accent"),
+    metalness: 0,
+    roughness: 0.8,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const picker = createPicker(renderer);
+  let selections: ReadonlyArray<ModelSelection> = [];
+  let highlight: Mesh | null = null;
   let mesh: Mesh | null = null;
   let grid: GridHelper | null = null;
   let gridSize: { radius: number; baseZ: number } | null = null;
@@ -99,6 +120,42 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement) {
   function draw() {
     renderer.render(scene, camera);
     orientAxes(axes, camera);
+    placeMarkers();
+  }
+
+  /** Keeps each selection's number on the part it belongs to. */
+  function placeMarkers() {
+    for (const { id, marked } of selections) {
+      const marker = markers.querySelector(`[data-marker="${id}"]`);
+      const { x, y, z } = new Vector3(...marked.centre).project(camera);
+      const left = ((x + 1) / 2) * container.clientWidth;
+      const top = ((1 - y) / 2) * container.clientHeight;
+      marker?.setAttribute("transform", `translate(${left} ${top})`);
+      // Beyond 1 is behind the camera.
+      marker?.setAttribute("visibility", z < 1 ? "visible" : "hidden");
+    }
+  }
+
+  function showHighlight(triangleIds: ReadonlyArray<number>) {
+    if (highlight) {
+      scene.remove(highlight);
+      highlight.geometry.dispose();
+      highlight = null;
+    }
+    if (!mesh || triangleIds.length === 0) return;
+    const geometry = new BufferGeometry();
+    for (const name of ["position", "normal"]) {
+      const source = mesh.geometry.getAttribute(name).array;
+      const copy = new Float32Array(triangleIds.length * 9);
+      triangleIds.forEach((id, index) => copy.set(source.slice(id * 9, id * 9 + 9), index * 9));
+      geometry.setAttribute(name, new BufferAttribute(copy, 3));
+    }
+    highlight = new Mesh(geometry, highlightMaterial);
+    scene.add(highlight);
+  }
+
+  function showSelections() {
+    showHighlight(selections.flatMap(({ triangleIds }) => triangleIds));
   }
 
   function requestDraw() {
@@ -160,6 +217,8 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement) {
   }
 
   function clearModel() {
+    showHighlight([]);
+    picker.setGeometry(null);
     if (mesh) {
       scene.remove(mesh);
       mesh.geometry.dispose();
@@ -184,6 +243,7 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement) {
       const { geometry, bounds } = parseStl(stlBuffer);
       mesh = new Mesh(geometry, material);
       scene.add(mesh);
+      picker.setGeometry(geometry);
       placeGrid(bounds.radius, geometry.boundingBox?.min.z ?? 0);
 
       // Frame only the first model, so recompiling keeps the user's point of view.
@@ -199,6 +259,40 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement) {
       // STLLoader geometry is not indexed: every three vertices make one triangle.
       return geometry.getAttribute("position").count / 3;
     },
+    setSelections(next: ReadonlyArray<ModelSelection>) {
+      selections = next;
+      showSelections();
+      requestDraw();
+    },
+    /** Measures and photographs what is inside the outline, or returns null if nothing is. */
+    select(lasso: Lasso): NewSelection | null {
+      if (!mesh) return null;
+      const pick = picker.pick(camera, lasso);
+      if (!pick) return null;
+      const { triangleIds, marked } = pick;
+      const positions = mesh.geometry.getAttribute("position").array;
+      try {
+        showHighlight(triangleIds);
+        draw();
+        const images = captureSelection({
+          canvas,
+          lasso,
+          pixelRatio: renderer.getPixelRatio(),
+          background: token(container, "--bp-canvas").getStyle(),
+          outline: token(container, "--bp-accent").getStyle(),
+        });
+        return {
+          marked,
+          faces: triangleIds.length > 0 ? summarizeFaces(positions, triangleIds) : null,
+          view: describeView(camera.position.toArray(), controls.target.toArray()),
+          triangleIds,
+          ...images,
+        };
+      } finally {
+        showSelections();
+        requestDraw();
+      }
+    },
     setWireframe(wireframe: boolean) {
       material.wireframe = wireframe;
       requestDraw();
@@ -211,6 +305,7 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement) {
     /** Re-reads the colour tokens, after the contrast mode changes. */
     refreshColors() {
       material.color.copy(token(container, "--bp-model"));
+      highlightMaterial.color.copy(token(container, "--bp-accent"));
       if (gridSize) placeGrid(gridSize.radius, gridSize.baseZ);
       requestDraw();
     },
@@ -220,7 +315,9 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement) {
       canvas.removeEventListener("webglcontextrestored", requestDraw);
       clearModel();
       cancelAnimationFrame(frame);
+      picker.dispose();
       material.dispose();
+      highlightMaterial.dispose();
       keyLight.dispose();
       fillLight.dispose();
       renderer.dispose();
@@ -250,24 +347,43 @@ interface Viewport3DProps {
   stlBuffer: ArrayBuffer | null;
   compileMs: number | null;
   isCompiling: boolean;
+  /** Lets the user mark parts of the model. Leave out for a view-only viewport. */
+  selecting?: {
+    selections: ReadonlyArray<ModelSelection>;
+    onSelect: (selection: NewSelection) => void;
+    /** Why nothing can be selected right now, or null if it can. */
+    blockedReason: string | null;
+  };
 }
 
+const NO_SELECTIONS: ReadonlyArray<ModelSelection> = [];
+const LASSO_HINT = "Draw around the part you mean";
+
 /** Fills its parent, which must have a height. */
-export function Viewport3D({ stlBuffer, compileMs, isCompiling }: Viewport3DProps) {
+export function Viewport3D({ stlBuffer, compileMs, isCompiling, selecting }: Viewport3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const axesRef = useRef<SVGSVGElement>(null);
+  const markersRef = useRef<SVGSVGElement>(null);
   const viewportRef = useRef<ReturnType<typeof createViewport> | null>(null);
   const [wireframe, setWireframe] = useState(false);
   const [showGrid, setShowGrid] = useState(true);
   const { enabled: highContrast } = useHighContrast();
   const [triangles, setTriangles] = useState<number | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const selections = selecting?.selections ?? NO_SELECTIONS;
+  /** What to tell the user while they draw an outline, or null when they are not drawing one. */
+  const [lassoHint, setLassoHint] = useState<string | null>(null);
+  const isDrawing = lassoHint !== null && selecting?.blockedReason === null;
 
   // The effects below run in order, so the viewport exists before the model and mode are applied.
   useEffect(() => {
-    if (!containerRef.current || !axesRef.current) return;
+    if (!containerRef.current || !axesRef.current || !markersRef.current) return;
     try {
-      viewportRef.current = createViewport(containerRef.current, axesRef.current);
+      viewportRef.current = createViewport(
+        containerRef.current,
+        axesRef.current,
+        markersRef.current,
+      );
     } catch {
       setProblem("The 3D view needs WebGL, which is not available in this browser.");
     }
@@ -289,8 +405,22 @@ export function Viewport3D({ stlBuffer, compileMs, isCompiling }: Viewport3DProp
   }, [stlBuffer]);
 
   useEffect(() => {
-    viewportRef.current?.setWireframe(wireframe);
-  }, [wireframe]);
+    viewportRef.current?.setSelections(selections);
+  }, [selections]);
+
+  // Outlines select solid faces, so show them solid while one is being drawn.
+  useEffect(() => {
+    viewportRef.current?.setWireframe(wireframe && !isDrawing);
+  }, [wireframe, isDrawing]);
+
+  useEffect(() => {
+    if (!isDrawing) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setLassoHint(null);
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isDrawing]);
 
   useEffect(() => {
     viewportRef.current?.setGridVisible(showGrid);
@@ -299,6 +429,20 @@ export function Viewport3D({ stlBuffer, compileMs, isCompiling }: Viewport3DProp
   useEffect(() => {
     viewportRef.current?.refreshColors();
   }, [highContrast]);
+
+  function finishLasso(lasso: Lasso) {
+    try {
+      const selection = viewportRef.current?.select(lasso);
+      if (!selection) {
+        setLassoHint("Nothing was inside that shape. Try again.");
+        return;
+      }
+      setLassoHint(null);
+      selecting?.onSelect(selection);
+    } catch {
+      setLassoHint("That part could not be selected. Try again.");
+    }
+  }
 
   return (
     <div className="flex h-full w-full flex-col">
@@ -328,6 +472,46 @@ export function Viewport3D({ stlBuffer, compileMs, isCompiling }: Viewport3DProp
             </g>
           ))}
         </svg>
+        <svg ref={markersRef} className="pointer-events-none absolute inset-0 h-full w-full">
+          {selections.map(({ id }) => (
+            <g key={id} data-marker={id} visibility="hidden" className="marker">
+              <circle r="11" />
+              <text textAnchor="middle" dominantBaseline="central">
+                {id}
+              </text>
+            </g>
+          ))}
+        </svg>
+        {isDrawing && <LassoLayer onComplete={finishLasso} />}
+        {selecting && (
+          <div className="viewport-tools">
+            <Tooltip
+              label={
+                isDrawing
+                  ? "Go back to turning the model"
+                  : (selecting.blockedReason ?? "Show the AI which part you mean")
+              }
+              {...(isDrawing && { shortcut: "Esc" })}
+              align="start"
+              side="bottom"
+            >
+              {(describedBy) => (
+                <button
+                  type="button"
+                  disabled={selecting.blockedReason !== null}
+                  aria-describedby={describedBy}
+                  onClick={() => setLassoHint(isDrawing ? null : LASSO_HINT)}
+                  className="btn bg-surface"
+                >
+                  {isDrawing ? "Cancel" : "Select part"}
+                </button>
+              )}
+            </Tooltip>
+            <p role="status" className="viewport-hint">
+              {isDrawing && lassoHint}
+            </p>
+          </div>
+        )}
         {problem && (
           <p role="alert" className="alert absolute inset-0 flex items-center justify-center p-8">
             {problem}

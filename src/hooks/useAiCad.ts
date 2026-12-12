@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { generateScadFn } from "../server/ai-cad";
+import type { ModelSelection } from "../lib/selection";
 import type { GenerateScadInput, GenerateScadResult, GeneratedModel } from "../server/ai-cad";
 import type { CompileOutcome } from "./useOpenScadCompiler";
 
@@ -31,7 +32,11 @@ export function useAiCad({ compile, onModel }: UseAiCadOptions) {
   useEffect(() => () => controllerRef.current?.abort(), []);
 
   /** Resolves to whether the prompt produced a model that compiles. Never rejects. */
-  async function generate(prompt: string, currentCode: string): Promise<boolean> {
+  async function generate(
+    prompt: string,
+    currentCode: string,
+    selections: ReadonlyArray<ModelSelection>,
+  ): Promise<boolean> {
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
@@ -44,7 +49,13 @@ export function useAiCad({ compile, onModel }: UseAiCadOptions) {
 
     try {
       setStatus({ phase: "generating" });
-      let input: GenerateScadInput = { mode: "generate", prompt, currentCode };
+      let input: GenerateScadInput = {
+        mode: "generate",
+        prompt,
+        currentCode,
+        // The triangle indexes only mean something to the 3D view.
+        selections: selections.map(({ triangleIds: _, ...payload }) => payload),
+      };
 
       for (let repairs = 0; ; repairs++) {
         const result: GenerateScadResult = await generateScadFn({ data: input, signal });

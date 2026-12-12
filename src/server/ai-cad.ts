@@ -1,7 +1,9 @@
 import { createServerFn } from "@tanstack/react-start";
 import { env } from "cloudflare:workers";
+import { MAX_SELECTIONS, describeFacing } from "../lib/selection";
 import { getSession } from "../lib/session";
 import { AI_LIMIT_USD, reserveSpend, settleSpend } from "./ai-budget";
+import type { Bounds, SelectionPayload, Vec3 } from "../lib/selection";
 
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 // Must support structured outputs. If you change it, check RESERVATION_USD in ai-budget.ts.
@@ -14,10 +16,19 @@ const REQUEST_TIMEOUT_MS = 120_000;
 export const MAX_PROMPT_LENGTH = 2_000;
 const MAX_CODE_LENGTH = 60_000;
 const MAX_STDERR_LENGTH = 20_000;
+const MAX_VIEW_LENGTH = 100;
+/** The browser sends JPEGs of at most 1024 pixels a side, which stay well below this. */
+const MAX_IMAGE_LENGTH = 600_000;
+const IMAGE_PREFIX = "data:image/jpeg;base64,";
 
 export type GenerateScadInput =
-  /** `currentCode` is the model on screen, so a request can refer to it. */
-  | { mode: "generate"; prompt: string; currentCode: string }
+  /** `currentCode` is the model on screen and `selections` the parts of it the user marked. */
+  | {
+      mode: "generate";
+      prompt: string;
+      currentCode: string;
+      selections: Array<SelectionPayload>;
+    }
   /** `prompt` is the request that led to `failingCode`, so a fix keeps what was asked for. */
   | { mode: "repair"; prompt: string; failingCode: string; stderr: string };
 
@@ -50,6 +61,13 @@ Respond with JSON only, matching this schema: { title: string, summary: string, 
 - scadCode: the complete file, never a fragment or a diff.`;
 
 const GENERATE_INSTRUCTION = `The user's message includes the code of the model on their screen. If they ask for a change to it, edit that code: keep everything they did not ask to change, including variable names and current values. If they ask for a different object, ignore it and start fresh.`;
+
+const SELECTION_INSTRUCTION = `The user has marked parts of the model on their screen, numbered as in the <selection> tags. Words such as "this", "here" and "the selected part" mean those parts.
+- Each selection has a picture of the whole view and a close-up. The yellow outline is what the user drew, and faces that lie mostly inside it are tinted yellow.
+- "marked area" is the visible surface inside the outline. "faces" covers the tinted faces in full. If no faces are tinted, the user means that spot on a larger surface.
+- Coordinates are in millimetres in the same frame as the code. Use them to work out which statement makes the marked part, above all to tell identical features apart.
+- The request is a change to the current code, never a new object. If the marked part is one of several made by a loop or a reused module, change only that one unless the request says otherwise.
+- Start the summary by naming the part you took the selection to be, in everyday words.`;
 
 const REPAIR_INSTRUCTION = `Fix the syntax or CSG errors indicated by this OpenSCAD compiler trace. Keep the design, variable names and values unless they cause the error, and say in the summary what the model is, not what you fixed.`;
 
@@ -84,19 +102,106 @@ function readText(input: Record<string, unknown>, field: string, maxLength: numb
   return value;
 }
 
+function readNumber(input: Record<string, unknown>, field: string) {
+  const value = input[field];
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new Error(`Expected ${field} to be a number.`);
+  }
+  return value;
+}
+
+function readVec3(input: Record<string, unknown>, field: string): Vec3 {
+  const value = input[field];
+  if (!Array.isArray(value) || value.length !== 3) {
+    throw new Error(`Expected ${field} to be three numbers.`);
+  }
+  const [x, y, z]: Array<unknown> = value;
+  const parts = { x, y, z };
+  return [readNumber(parts, "x"), readNumber(parts, "y"), readNumber(parts, "z")];
+}
+
+function readBounds(input: unknown): Bounds {
+  if (!isRecord(input)) throw new Error("Expected the bounds of a selection.");
+  return {
+    min: readVec3(input, "min"),
+    max: readVec3(input, "max"),
+    centre: readVec3(input, "centre"),
+  };
+}
+
+function readImage(input: Record<string, unknown>, field: string) {
+  const image = readText(input, field, MAX_IMAGE_LENGTH);
+  if (!image.startsWith(IMAGE_PREFIX)) throw new Error(`Expected ${field} to be a JPEG.`);
+  return image;
+}
+
+function readSelection(input: unknown): SelectionPayload {
+  if (!isRecord(input)) throw new Error("Expected a selection.");
+  const { faces } = input;
+  return {
+    id: readNumber(input, "id"),
+    marked: readBounds(input.marked),
+    faces: isRecord(faces)
+      ? {
+          ...readBounds(faces),
+          normal: readVec3(faces, "normal"),
+          areaMm2: readNumber(faces, "areaMm2"),
+          triangleCount: readNumber(faces, "triangleCount"),
+        }
+      : null,
+    view: readText(input, "view", MAX_VIEW_LENGTH),
+    contextImage: readImage(input, "contextImage"),
+    cropImage: readImage(input, "cropImage"),
+  };
+}
+
+function readSelections(input: unknown): Array<SelectionPayload> {
+  if (!Array.isArray(input) || input.length > MAX_SELECTIONS) {
+    throw new Error(`Expected at most ${MAX_SELECTIONS} selections.`);
+  }
+  return input.map(readSelection);
+}
+
 function validateInput(input: unknown): GenerateScadInput {
   if (!isRecord(input)) throw new Error("Expected a generation request.");
   const prompt = readText(input, "prompt", MAX_PROMPT_LENGTH).trim();
   if (!prompt) throw new Error("Expected a prompt.");
 
   if (input.mode === "generate") {
-    return { mode: "generate", prompt, currentCode: readText(input, "currentCode", Infinity) };
+    return {
+      mode: "generate",
+      prompt,
+      currentCode: readText(input, "currentCode", Infinity),
+      selections: readSelections(input.selections),
+    };
   }
   if (input.mode === "repair") {
     const failingCode = readText(input, "failingCode", Infinity);
     return { mode: "repair", prompt, failingCode, stderr: readText(input, "stderr", Infinity) };
   }
   throw new Error("Expected mode to be generate or repair.");
+}
+
+const describeBounds = ({ min, max, centre }: Bounds) =>
+  `from [${min.join(", ")}] to [${max.join(", ")}], centre [${centre.join(", ")}]`;
+
+/** One marked part as message content: its measurements, then its two pictures. */
+function describeSelection({ id, marked, faces, view, contextImage, cropImage }: SelectionPayload) {
+  const lines = [`marked area: ${describeBounds(marked)}`];
+  if (faces) {
+    lines.push(
+      `faces: ${describeBounds(faces)}`,
+      `faces point in ${describeFacing(faces.normal)}; ${faces.areaMm2} mm2 in ${faces.triangleCount} triangles`,
+    );
+  } else {
+    lines.push("faces: none, only a spot on a larger surface");
+  }
+  lines.push(`pictures: ${view}`);
+  return [
+    { type: "text", text: `<selection id="${id}">\n${lines.join("\n")}\n</selection>` },
+    { type: "image_url", image_url: { url: contextImage } },
+    { type: "image_url", image_url: { url: cropImage } },
+  ];
 }
 
 function buildMessages(input: GenerateScadInput) {
@@ -115,6 +220,22 @@ function buildMessages(input: GenerateScadInput) {
     ];
   }
   const request = `<request>\n${input.prompt}\n</request>`;
+  if (input.selections.length > 0) {
+    return [
+      {
+        role: "system",
+        content: `${SYSTEM_PROMPT}\n\n${GENERATE_INSTRUCTION}\n\n${SELECTION_INSTRUCTION}`,
+      },
+      {
+        role: "user",
+        content: [
+          { type: "text", text: `<current_code>\n${input.currentCode}\n</current_code>` },
+          ...input.selections.flatMap(describeSelection),
+          { type: "text", text: request },
+        ],
+      },
+    ];
+  }
   return [
     { role: "system", content: `${SYSTEM_PROMPT}\n\n${GENERATE_INSTRUCTION}` },
     {

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { MAX_REPAIRS } from "../hooks/useAiCad";
 import { MAX_PROMPT_LENGTH } from "../server/ai-cad";
 import { Tooltip } from "./Tooltip";
-import type { FormEvent, KeyboardEvent } from "react";
+import type { FormEvent, KeyboardEvent, RefObject } from "react";
 import type { AiCadStatus } from "../hooks/useAiCad";
 
 interface PromptBarProps {
@@ -14,6 +14,10 @@ interface PromptBarProps {
   onCancel: () => void;
   /** Null when there is nothing to go back to. */
   onUndo: (() => void) | null;
+  /** The numbers of the parts marked in the 3D view, which go along with the prompt. */
+  selectionIds: Array<number>;
+  onRemoveSelection: (id: number) => void;
+  inputRef: RefObject<HTMLTextAreaElement | null>;
 }
 
 function describeProgress(status: AiCadStatus) {
@@ -31,7 +35,16 @@ function describeProgress(status: AiCadStatus) {
   }
 }
 
-export function PromptBar({ status, isBusy, onSubmit, onCancel, onUndo }: PromptBarProps) {
+export function PromptBar({
+  status,
+  isBusy,
+  onSubmit,
+  onCancel,
+  onUndo,
+  selectionIds,
+  onRemoveSelection,
+  inputRef,
+}: PromptBarProps) {
   // Submitting before hydration would be a native form post, so hold the button until then.
   const hydrated = useHydrated();
   const [prompt, setPrompt] = useState("");
@@ -61,8 +74,28 @@ export function PromptBar({ status, isBusy, onSubmit, onCancel, onUndo }: Prompt
       aria-label="Describe a model"
       className="studio-prompt bg-surface border-line space-y-2 border-b px-4 py-3"
     >
-      <div className="flex items-end gap-3">
+      <div className="flex flex-wrap items-end gap-3">
+        {selectionIds.length > 0 && (
+          <ul aria-label="Selected parts" className="flex gap-2">
+            {selectionIds.map((id) => (
+              <li key={id} className="chip">
+                <span className="sr-only">Part </span>
+                {id}
+                {!isBusy && (
+                  <button
+                    type="button"
+                    aria-label={`Remove part ${id}`}
+                    onClick={() => onRemoveSelection(id)}
+                  >
+                    ✕
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
         <textarea
+          ref={inputRef}
           aria-label="Prompt"
           value={prompt}
           onChange={(event) => setPrompt(event.target.value)}
@@ -70,8 +103,12 @@ export function PromptBar({ status, isBusy, onSubmit, onCancel, onUndo }: Prompt
           readOnly={isBusy}
           maxLength={MAX_PROMPT_LENGTH}
           rows={1}
-          placeholder="Describe a new model, or a change to this one"
-          className="field read-only:text-muted field-sizing-content max-h-32 min-h-10 min-w-0 flex-1 resize-none"
+          placeholder={
+            selectionIds.length > 0
+              ? "Describe the change to the selected part"
+              : "Describe a new model, or a change to this one"
+          }
+          className="field read-only:text-muted field-sizing-content max-h-32 min-h-10 min-w-0 flex-[1_1_12rem] resize-none"
         />
         {isBusy ? (
           <button type="button" onClick={onCancel} className="btn btn-lg">

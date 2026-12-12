@@ -8,9 +8,10 @@ export const AI_LIMIT_USD = 20;
 
 /**
  * Held for each request while it runs. Must cover the most expensive one possible: about 86,000
- * tokens in and 16,000 out, at the model's $2 and $10 per million. Raise it for a pricier model.
+ * tokens of text and 29,000 of pictures in, and 16,000 out, at the model's $2 and $10 per million.
+ * Raise it for a pricier model.
  */
-const RESERVATION_USD = 0.35;
+const RESERVATION_USD = 0.4;
 
 // Whole millionths of a dollar, so repeated additions stay exact.
 const toMicroUsd = (usd: number) => Math.ceil(usd * 1_000_000);

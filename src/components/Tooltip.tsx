@@ -6,8 +6,8 @@ interface TooltipProps {
   /** Only for a key that really does this. */
   shortcut?: string;
   side?: "top" | "bottom";
-  /** `end` keeps the tooltip on screen next to the right edge. */
-  align?: "center" | "end";
+  /** `start` and `end` keep the tooltip on screen next to the left and right edges. */
+  align?: "start" | "center" | "end";
   /** Put `describedBy` on the control's `aria-describedby`. */
   children: (describedBy: string) => ReactNode;
 }
