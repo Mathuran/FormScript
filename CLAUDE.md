@@ -1,0 +1,15 @@
+# FormScript: Engineering Standards & Directives
+
+## Architecture Directives
+
+- **Runtime Stack**: TanStack Start, Vite (`@cloudflare/vite-plugin`), Cloudflare Workers, Cloudflare D1, Drizzle ORM.
+- **Vite Plugin Pin**: Keep `@cloudflare/vite-plugin` on 1.x. Version 2 does not read `wrangler.jsonc`.
+- **WASM Policy**: Never import or bundle `openscad.js` or `openscad.wasm` via Vite or npm modules. These assets reside exclusively in `/public/openscad/` and are resolved dynamically at runtime by `src/workers/openscad.worker.ts`.
+- **Auth Integrity**: Mock auth, stubbed test users, and hardcoded session bypasses are strictly forbidden. All protected routes require a validated session from Better Auth backed by D1.
+
+## Code Standards
+
+- **Zero Type Loopholes**: Never use `any`, `@ts-ignore`, `@ts-expect-error`, or suppressive comments (`eslint-disable`).
+- **Async & TanStack Safety**: Always handle or return promises (no-floating-promises is enforced). Never fetch data inside useEffect; use TanStack Router loaders or server functions.
+- **Imports**: Use explicit type-only imports (`import type { ... }`). `verbatimModuleSyntax` is enforced.
+- **Verification Rule**: Execute `pnpm check` following every code modification. Resolve all type errors and lint infractions before marking tasks complete.

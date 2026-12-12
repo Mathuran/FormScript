@@ -1,0 +1,8 @@
+dist
+.output
+.wrangler
+.tanstack
+public/openscad
+pnpm-lock.yaml
+src/routeTree.gen.ts
+worker-configuration.d.ts
