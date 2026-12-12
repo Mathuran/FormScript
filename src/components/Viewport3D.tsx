@@ -7,6 +7,7 @@ import {
   Mesh,
   MeshStandardMaterial,
   PerspectiveCamera,
+  Quaternion,
   Scene,
   Sphere,
   Vector3,
@@ -14,12 +15,9 @@ import {
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { STLLoader } from "three/addons/loaders/STLLoader.js";
+import { useHighContrast } from "../lib/contrast-mode";
+import { Tooltip } from "./Tooltip";
 import type { BufferGeometry } from "three";
-
-const BACKGROUND = 0x0f172a;
-const MODEL_COLOR = 0x38bdf8;
-const GRID_AXIS_COLOR = 0x475569;
-const GRID_COLOR = 0x1e293b;
 
 /** Where the camera sits relative to the model: in front, to the right and above. Z is up. */
 const VIEW_DIRECTION = new Vector3(1, -1.4, 0.9).normalize();
@@ -35,15 +33,45 @@ function parseStl(stlBuffer: ArrayBuffer): { geometry: BufferGeometry; bounds: S
   return { geometry, bounds };
 }
 
-/** Builds the Three.js scene inside `container`. Draws only when something changes. */
-function createViewport(container: HTMLElement) {
-  const renderer = new WebGLRenderer({ antialias: true });
+/** The axis indicator. Each axis has its own line pattern as well as its colour and letter. */
+const AXES = [
+  { name: "X", direction: new Vector3(1, 0, 0), dash: undefined },
+  { name: "Y", direction: new Vector3(0, 1, 0), dash: "6 3" },
+  { name: "Z", direction: new Vector3(0, 0, 1), dash: "2 3" },
+] as const;
+
+const AXIS_LENGTH = 26;
+
+/** Turns the indicator's lines and letters to match the camera. */
+function orientAxes(indicator: SVGSVGElement, camera: PerspectiveCamera) {
+  const toView = new Quaternion().copy(camera.quaternion).invert();
+  for (const { name, direction } of AXES) {
+    const { x, y } = direction.clone().applyQuaternion(toView);
+    const line = indicator.querySelector(`[data-axis="${name}"] line`);
+    const label = indicator.querySelector(`[data-axis="${name}"] text`);
+    line?.setAttribute("x2", String(x * AXIS_LENGTH));
+    line?.setAttribute("y2", String(-y * AXIS_LENGTH));
+    label?.setAttribute("x", String(x * (AXIS_LENGTH + 9)));
+    label?.setAttribute("y", String(-y * (AXIS_LENGTH + 9)));
+  }
+}
+
+/** A colour from the design tokens in styles/tokens.css. */
+function token(element: Element, name: string) {
+  return new Color(getComputedStyle(element).getPropertyValue(name).trim());
+}
+
+/**
+ * Builds the Three.js scene inside `container`. Draws only when something changes. The canvas is
+ * transparent, so the container's drafting grid shows behind the model.
+ */
+function createViewport(container: HTMLElement, axes: SVGSVGElement) {
+  const renderer = new WebGLRenderer({ antialias: true, alpha: true });
   const canvas = renderer.domElement;
   canvas.className = "block h-full w-full";
   container.appendChild(canvas);
 
   const scene = new Scene();
-  scene.background = new Color(BACKGROUND);
 
   // OpenSCAD models are Z-up. OrbitControls reads this once, so set it first.
   const camera = new PerspectiveCamera(45, 1, 0.1, 1000);
@@ -57,17 +85,20 @@ function createViewport(container: HTMLElement) {
   scene.add(new AmbientLight(0xffffff, 0.7), keyLight, fillLight);
 
   const material = new MeshStandardMaterial({
-    color: MODEL_COLOR,
+    color: token(container, "--bp-model"),
     metalness: 0.1,
     roughness: 0.6,
   });
   let mesh: Mesh | null = null;
   let grid: GridHelper | null = null;
+  let gridSize: { radius: number; baseZ: number } | null = null;
+  let gridVisible = true;
   let framed = false;
   let frame = 0;
 
   function draw() {
     renderer.render(scene, camera);
+    orientAxes(axes, camera);
   }
 
   function requestDraw() {
@@ -104,9 +135,16 @@ function createViewport(container: HTMLElement) {
   /** A ground grid with power-of-ten cells, at Z=0 or at the model's base if that is lower. */
   function placeGrid(radius: number, baseZ: number) {
     removeGrid();
+    gridSize = { radius, baseZ };
     const cell = 10 ** Math.round(Math.log10(radius / 5));
     const divisions = 2 * Math.ceil((3 * radius) / cell);
-    grid = new GridHelper(cell * divisions, divisions, GRID_AXIS_COLOR, GRID_COLOR);
+    grid = new GridHelper(
+      cell * divisions,
+      divisions,
+      token(container, "--bp-ground-axis"),
+      token(container, "--bp-ground-line"),
+    );
+    grid.visible = gridVisible;
     grid.rotation.x = Math.PI / 2;
     // Slightly below the base, so the lines do not flicker against the model's bottom face.
     grid.position.z = Math.min(0, baseZ) - radius * 0.002;
@@ -128,6 +166,7 @@ function createViewport(container: HTMLElement) {
       mesh = null;
     }
     removeGrid();
+    gridSize = null;
     requestDraw();
   }
 
@@ -164,6 +203,17 @@ function createViewport(container: HTMLElement) {
       material.wireframe = wireframe;
       requestDraw();
     },
+    setGridVisible(visible: boolean) {
+      gridVisible = visible;
+      if (grid) grid.visible = visible;
+      requestDraw();
+    },
+    /** Re-reads the colour tokens, after the contrast mode changes. */
+    refreshColors() {
+      material.color.copy(token(container, "--bp-model"));
+      if (gridSize) placeGrid(gridSize.radius, gridSize.baseZ);
+      requestDraw();
+    },
     dispose() {
       resizeObserver.disconnect();
       controls.dispose();
@@ -191,9 +241,6 @@ function downloadStl(stlBuffer: ArrayBuffer) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-const buttonClass =
-  "rounded-md border border-slate-700 px-3 py-1.5 hover:bg-slate-800 disabled:opacity-50 disabled:hover:bg-transparent";
-
 function compileLabel(compileMs: number | null, isCompiling: boolean) {
   if (compileMs !== null) return `${Math.max(1, Math.round(compileMs))} ms`;
   return isCompiling ? "Compiling…" : "–";
@@ -208,16 +255,19 @@ interface Viewport3DProps {
 /** Fills its parent, which must have a height. */
 export function Viewport3D({ stlBuffer, compileMs, isCompiling }: Viewport3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const axesRef = useRef<SVGSVGElement>(null);
   const viewportRef = useRef<ReturnType<typeof createViewport> | null>(null);
   const [wireframe, setWireframe] = useState(false);
+  const [showGrid, setShowGrid] = useState(true);
+  const { enabled: highContrast } = useHighContrast();
   const [triangles, setTriangles] = useState<number | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
   // The effects below run in order, so the viewport exists before the model and mode are applied.
   useEffect(() => {
-    if (!containerRef.current) return;
+    if (!containerRef.current || !axesRef.current) return;
     try {
-      viewportRef.current = createViewport(containerRef.current);
+      viewportRef.current = createViewport(containerRef.current, axesRef.current);
     } catch {
       setProblem("The 3D view needs WebGL, which is not available in this browser.");
     }
@@ -242,52 +292,101 @@ export function Viewport3D({ stlBuffer, compileMs, isCompiling }: Viewport3DProp
     viewportRef.current?.setWireframe(wireframe);
   }, [wireframe]);
 
+  useEffect(() => {
+    viewportRef.current?.setGridVisible(showGrid);
+  }, [showGrid]);
+
+  useEffect(() => {
+    viewportRef.current?.refreshColors();
+  }, [highContrast]);
+
   return (
-    <div className="relative h-full w-full overflow-hidden">
-      <div
-        ref={containerRef}
-        role="img"
-        aria-label="3D model preview"
-        className="absolute inset-0"
-      />
-      {problem && (
-        <p
-          role="alert"
-          className="absolute inset-0 flex items-center justify-center p-8 text-center text-slate-300"
+    <div className="flex h-full w-full flex-col">
+      <div className="relative min-h-0 flex-1 overflow-hidden">
+        <div
+          ref={containerRef}
+          role="img"
+          aria-label="3D model preview. Z is up."
+          className={`absolute inset-0 ${showGrid ? "drafting-grid" : "bg-canvas"}`}
+        />
+        <svg
+          ref={axesRef}
+          viewBox="-44 -44 88 88"
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-1 left-1 size-20 font-mono text-xs font-medium"
         >
-          {problem}
-        </p>
-      )}
-      <div className="absolute inset-x-3 bottom-3 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border border-slate-800 bg-slate-950/80 px-4 py-2 text-sm">
-        <dl className="flex gap-6">
-          <div className="flex gap-2">
-            <dt className="text-slate-400">Compile</dt>
-            <dd className={`tabular-nums ${isCompiling ? "animate-pulse text-sky-400" : ""}`}>
+          {AXES.map(({ name, dash }) => (
+            <g
+              key={name}
+              data-axis={name}
+              style={{ color: `var(--bp-axis-${name.toLowerCase()})` }}
+            >
+              <line x1="0" y1="0" stroke="currentColor" strokeWidth="2.5" strokeDasharray={dash} />
+              <text fill="currentColor" textAnchor="middle" dominantBaseline="central">
+                {name}
+              </text>
+            </g>
+          ))}
+        </svg>
+        {problem && (
+          <p role="alert" className="alert absolute inset-0 flex items-center justify-center p-8">
+            {problem}
+          </p>
+        )}
+      </div>
+      <div className="statusbar">
+        <dl className="flex gap-6 font-mono">
+          <div className="flex items-baseline gap-2">
+            <dt className="label">Compile</dt>
+            <dd className={`min-w-[10ch] ${isCompiling ? "text-accent animate-pulse" : ""}`}>
               {compileLabel(compileMs, isCompiling)}
             </dd>
           </div>
-          <div className="flex gap-2">
-            <dt className="text-slate-400">Triangles</dt>
-            <dd className="tabular-nums">{triangles?.toLocaleString("en-US") ?? "–"}</dd>
+          <div className="flex items-baseline gap-2">
+            <dt className="label">Triangles</dt>
+            <dd className="min-w-[6ch]">{triangles?.toLocaleString("en-US") ?? "–"}</dd>
           </div>
         </dl>
-        <div className="flex gap-2 sm:ml-auto">
-          <button
-            type="button"
-            aria-pressed={wireframe}
-            onClick={() => setWireframe((current) => !current)}
-            className={`${buttonClass} aria-pressed:border-sky-500 aria-pressed:text-sky-400`}
-          >
-            Wireframe
-          </button>
-          <button
-            type="button"
-            disabled={!stlBuffer}
-            onClick={() => stlBuffer && downloadStl(stlBuffer)}
-            className={buttonClass}
-          >
-            Download .STL
-          </button>
+        <div className="flex flex-wrap gap-2 sm:ml-auto">
+          <Tooltip label="Show or hide the drafting grid">
+            {(describedBy) => (
+              <button
+                type="button"
+                aria-pressed={showGrid}
+                aria-describedby={describedBy}
+                onClick={() => setShowGrid((current) => !current)}
+                className="btn btn-tool"
+              >
+                Grid
+              </button>
+            )}
+          </Tooltip>
+          <Tooltip label="Show the triangle edges">
+            {(describedBy) => (
+              <button
+                type="button"
+                aria-pressed={wireframe}
+                aria-describedby={describedBy}
+                onClick={() => setWireframe((current) => !current)}
+                className="btn btn-tool"
+              >
+                Wireframe
+              </button>
+            )}
+          </Tooltip>
+          <Tooltip label="Save the model for 3D printing" align="end">
+            {(describedBy) => (
+              <button
+                type="button"
+                disabled={!stlBuffer}
+                aria-describedby={describedBy}
+                onClick={() => stlBuffer && downloadStl(stlBuffer)}
+                className="btn"
+              >
+                Download .STL
+              </button>
+            )}
+          </Tooltip>
         </div>
       </div>
     </div>

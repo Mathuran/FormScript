@@ -1,4 +1,5 @@
 import { HeadContent, Scripts, createRootRoute } from "@tanstack/react-router";
+import { contrastInitScript } from "../lib/contrast-mode";
 import appCss from "../styles/app.css?url";
 import type { ReactNode } from "react";
 
@@ -21,11 +22,13 @@ function NotFound() {
 
 function RootDocument({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    // The head script may add a class to <html> before React hydrates it.
+    <html lang="en" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: contrastInitScript }} />
         <HeadContent />
       </head>
-      <body className="bg-slate-950 text-slate-100 antialiased">
+      <body className="antialiased">
         {children}
         <Scripts />
       </body>

@@ -1,0 +1,170 @@
+# FormScript
+
+A parametric CAD studio in the browser. Describe a part in plain English, adjust its dimensions with
+sliders, and download an STL for 3D printing.
+
+## 1. Product concept and motivation
+
+Text-to-CAD tools tend to fail in two ways. The model produces code that does not compile, or each
+small change ("make it 5 mm wider") goes back through the model, which may alter things you did not
+ask for.
+
+FormScript narrows both:
+
+- **The AI writes a program, not a mesh.** The output is OpenSCAD source with its dimensions
+  declared as named variables with ranges.
+- **Dimension changes are deterministic.** A slider rewrites one number in the source and recompiles
+  locally. No model call, no cost, nothing else changes.
+- **The compiler is the check.** Every generated model is compiled in your browser with OpenSCAD
+  WebAssembly. If it fails, the compiler's `stderr` goes back to the model for a fix.
+
+This limits hallucinations rather than removing them: code that compiles can still be the wrong
+shape. The roadmap's visual validation addresses that gap.
+
+## 2. Implemented architecture
+
+```
+prompt ──► server function (Workers) ──► OpenRouter ──► { title, summary, scadCode }
+                                                              │
+             ┌──────────────── stderr, up to 2 repairs ◄──────┤
+             ▼                                                ▼
+sliders ◄── parameter scanner ◄── scadCode ──► Web Worker (OpenSCAD WASM) ──► STL ──► Three.js
+```
+
+### Full-stack TypeScript on the edge
+
+[TanStack Start](https://tanstack.com/start) running on Cloudflare Workers, built with Vite and
+`@cloudflare/vite-plugin` 1.x. Server functions handle generation and the model library. Data lives
+in Cloudflare D1 through Drizzle ORM. Strict typing and no-floating-promises are enforced.
+
+### Authentication and storage
+
+[Better Auth](https://better-auth.com) with email and password, backed by D1. There are no mock users
+or session bypasses. Routes under `_authed` require a session, and every server function checks it
+again, scoping queries to the signed-in user. Rate limits are stored in the database.
+
+Signed-in users can save, fork and delete models, keep each model's prompt history, and start from
+templates.
+
+### OpenSCAD in a Web Worker
+
+[openscad.worker.ts](src/workers/openscad.worker.ts) loads `openscad.js` and `openscad.wasm` at
+runtime from `public/openscad/`. They are never imported through Vite, which avoids bundler
+collisions with the Emscripten output.
+
+- Compiles use the Manifold geometry kernel (`--backend=manifold`; this build rejects the older
+  `--enable=manifold` flag).
+- Each compile gets a fresh instance, because `callMain` cannot safely run twice.
+- A watchdog on the main thread ends a compile after 15 seconds, with a separate 60-second limit for
+  downloading the roughly 10 MB binary.
+- Only the newest queued request runs, so dragging a slider does not build a backlog.
+
+### Parameters from Customizer comments
+
+[scad-params.ts](src/lib/scad-params.ts) turns annotated assignments into sliders:
+
+```openscad
+width = 60;  // [20:150]      -> min 20, max 150, step 1
+wall  = 2;   // [0.8:0.2:6]   -> min 0.8, step 0.2, max 6
+```
+
+It is a regular-expression scanner, not a full AST parser. It skips comments and strings, tracks
+bracket depth so that only top-level variables count, and edits a value in place without touching any
+other character.
+
+### Self-repairing generation
+
+[ai-cad.ts](src/server/ai-cad.ts) calls OpenRouter (`anthropic/claude-sonnet-5.5`) with a strict
+JSON schema. [useAiCad.ts](src/hooks/useAiCad.ts) compiles the result and, if OpenSCAD rejects it,
+sends the code and `stderr` back, at most twice. Failures that changing code cannot fix, such as the
+compiler not loading, are not retried.
+
+Spending is capped at $20 per user in total. Each request reserves its worst-case cost in a single
+SQL statement, then settles to the real cost, so parallel requests cannot pass the cap together.
+
+### Interface
+
+A blueprint-and-chalk design system with a high-contrast mode. See
+[docs/design-system.md](docs/design-system.md). The public landing page includes a live demo that
+needs no account.
+
+## 3. Roadmap and architectural extensions for the Casper Studios team
+
+None of these is built yet.
+
+### An MCP endpoint at `/api/mcp`
+
+Expose the workstation core to Claude Desktop, with tools to list, read, create and update models and
+their parameters. It needs its own token authentication (browser cookies do not apply), the same
+per-user scoping and spend cap, and a decision on compiling: today it happens only in the browser.
+
+### Visual validation
+
+Capture the model from several angles with an offscreen Three.js renderer and send the images to a
+vision model with the original prompt. It would check what the compiler cannot, such as a missing
+hole or a lid that does not fit, and feed corrections into the existing repair loop.
+
+### BOSL2 in the worker
+
+Write [BOSL2](https://github.com/BelfrySCAD/BOSL2) into the worker's in-memory filesystem (MEMFS)
+before each compile, so models can use proven threads, gears and rounded shapes. The system prompt
+currently forbids libraries and would need to change with it.
+
+## 4. Local setup guide
+
+Requirements: Node 22.12 or later and pnpm 12.
+
+```bash
+pnpm install
+```
+
+```bash
+cp .dev.vars.example .dev.vars
+```
+
+Fill in `.dev.vars`:
+
+| Variable             | Value                                             |
+| -------------------- | ------------------------------------------------- |
+| `BETTER_AUTH_SECRET` | Output of `openssl rand -base64 32`               |
+| `BETTER_AUTH_URL`    | `http://localhost:5173`                           |
+| `OPENROUTER_API_KEY` | A key from [openrouter.ai](https://openrouter.ai) |
+
+Without a valid OpenRouter key, everything except AI generation still works.
+
+Create the local database:
+
+```bash
+pnpm db:migrate:local
+```
+
+Start the app at <http://localhost:5173>:
+
+```bash
+pnpm dev
+```
+
+Optionally, with the app running, create a local test account (details are written to the gitignored
+`.seed-account.json`):
+
+```bash
+pnpm db:seed
+```
+
+### Other commands
+
+| Command                                | Does                                      |
+| -------------------------------------- | ----------------------------------------- |
+| `pnpm check`                           | Format, lint and type-check               |
+| `pnpm build`                           | Production build                          |
+| `pnpm db:generate --name <short_name>` | New migration from the Drizzle schema     |
+| `pnpm db:migrate:remote`               | Apply migrations to the deployed database |
+| `pnpm run deploy`                      | Build and deploy to Cloudflare            |
+
+Use `pnpm run deploy`, not `pnpm deploy`, which is a different built-in pnpm command.
+
+To deploy your own copy, create a D1 database, put its id in `wrangler.jsonc`, set the three
+variables with `wrangler secret put` (using your deployed URL), run the remote migrations, then
+deploy.
+
+The bundled OpenSCAD build is GPL-licensed software. Check the licence terms before distributing it.

@@ -1,6 +1,7 @@
 import { Link, useHydrated, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { authClient } from "../lib/auth-client";
+import { SiteHeader } from "./SiteHeader";
 import type { FormEvent } from "react";
 
 type Mode = "login" | "signup";
@@ -9,9 +10,6 @@ const copy = {
   login: { title: "Log in", submit: "Log in", pending: "Logging in…" },
   signup: { title: "Create your account", submit: "Sign up", pending: "Creating account…" },
 } as const;
-
-const inputClass =
-  "w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 outline-none focus:border-sky-500";
 
 export function AuthForm({ mode }: { mode: Mode }) {
   const router = useRouter();
@@ -53,55 +51,58 @@ export function AuthForm({ mode }: { mode: Mode }) {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center p-8">
-      <form method="post" onSubmit={handleSubmit} className="w-full max-w-sm space-y-4">
-        <h1 className="text-2xl font-semibold tracking-tight">{copy[mode].title}</h1>
-
-        {mode === "signup" && (
-          <label className="block space-y-1">
-            <span>Name</span>
-            <input name="name" autoComplete="name" required className={inputClass} />
-          </label>
-        )}
-        <label className="block space-y-1">
-          <span>Email</span>
-          <input name="email" type="email" autoComplete="email" required className={inputClass} />
-        </label>
-        <label className="block space-y-1">
-          <span>Password</span>
-          <input
-            name="password"
-            type="password"
-            autoComplete={mode === "signup" ? "new-password" : "current-password"}
-            required
-            minLength={mode === "signup" ? 8 : undefined}
-            maxLength={128}
-            className={inputClass}
-          />
-          {mode === "signup" && (
-            <span className="block text-sm text-slate-400">At least 8 characters.</span>
-          )}
-        </label>
-
-        <p role="alert" className="text-sm text-red-400 empty:hidden">
-          {error}
-        </p>
-
-        <button
-          type="submit"
-          disabled={!hydrated || pending}
-          className="w-full rounded-md bg-sky-600 px-3 py-2 font-medium hover:bg-sky-500 disabled:opacity-60"
+    <div className="drafting-grid flex min-h-dvh flex-col">
+      <SiteHeader />
+      <main className="flex flex-1 items-center justify-center p-6">
+        <form
+          method="post"
+          onSubmit={handleSubmit}
+          className="panel panel-ticked paper w-full max-w-sm space-y-4 p-6"
         >
-          {pending ? copy[mode].pending : copy[mode].submit}
-        </button>
+          <h1 className="text-2xl font-semibold tracking-tight">{copy[mode].title}</h1>
 
-        <p className="text-sm text-slate-400">
-          {mode === "login" ? "No account yet? " : "Already have an account? "}
-          <Link to={mode === "login" ? "/signup" : "/login"} className="text-sky-400 underline">
-            {mode === "login" ? "Sign up" : "Log in"}
-          </Link>
-        </p>
-      </form>
-    </main>
+          {mode === "signup" && (
+            <label className="block space-y-1">
+              <span className="label">Name</span>
+              <input name="name" autoComplete="name" required className="field" />
+            </label>
+          )}
+          <label className="block space-y-1">
+            <span className="label">Email</span>
+            <input name="email" type="email" autoComplete="email" required className="field" />
+          </label>
+          <label className="block space-y-1">
+            <span className="label">Password</span>
+            <input
+              name="password"
+              type="password"
+              autoComplete={mode === "signup" ? "new-password" : "current-password"}
+              required
+              minLength={mode === "signup" ? 8 : undefined}
+              maxLength={128}
+              className="field"
+            />
+            {mode === "signup" && (
+              <span className="text-muted block text-sm">At least 8 characters.</span>
+            )}
+          </label>
+
+          <p role="alert" className="alert">
+            {error}
+          </p>
+
+          <button type="submit" disabled={!hydrated || pending} className="btn btn-primary w-full">
+            {pending ? copy[mode].pending : copy[mode].submit}
+          </button>
+
+          <p className="text-muted text-sm">
+            {mode === "login" ? "No account yet? " : "Already have an account? "}
+            <Link to={mode === "login" ? "/signup" : "/login"} className="link">
+              {mode === "login" ? "Sign up" : "Log in"}
+            </Link>
+          </p>
+        </form>
+      </main>
+    </div>
   );
 }

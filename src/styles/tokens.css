@@ -1,0 +1,105 @@
+/*
+ * Design tokens: architectural blueprint and white chalk.
+ * Colours that the 3D viewport reads must stay plain hex: Three.js parses them directly.
+ */
+:root {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --bp-canvas: #0b2545;
+  --bp-surface: #081b33;
+  --bp-raised: #133663;
+
+  /* Chalk */
+  --bp-text: #f4f8fb;
+  --bp-text-muted: #c9d8e8;
+  --bp-link: #b0d8ff;
+  --bp-line: rgb(255 255 255 / 0.25); /* decorative hairlines and dividers */
+  --bp-line-control: rgb(255 255 255 / 0.45); /* control outlines: at least 3:1 */
+  --bp-hover: rgb(255 255 255 / 0.08);
+  --bp-press: rgb(255 255 255 / 0.16);
+
+  /* Semantic states. Each is paired with a shape, weight or icon, never colour alone. */
+  --bp-accent: #ffd166; /* selected geometry, pressed tools, focus */
+  --bp-constraint: #ff6b6b; /* markers and borders only, not body text */
+  --bp-snap: #06d6a0;
+  --bp-danger-text: #ffc2c2;
+
+  /* Viewport */
+  --bp-model: #a9cbee;
+  --bp-axis-x: #ff9f80;
+  --bp-axis-y: #5fe0b7;
+  --bp-axis-z: #a3d1ff;
+  --bp-grid-minor: rgb(255 255 255 / 0.05);
+  --bp-grid-major: rgb(255 255 255 / 0.11);
+  --bp-grid-minor-size: 16px;
+  --bp-grid-major-size: 80px;
+  --bp-ground-axis: #5b7ca8;
+  --bp-ground-line: #274a78;
+
+  /* Spacing (4px scale) */
+  --bp-space-1: 0.25rem;
+  --bp-space-2: 0.5rem;
+  --bp-space-3: 0.75rem;
+  --bp-space-4: 1rem;
+  --bp-space-6: 1.5rem;
+  --bp-space-8: 2rem;
+
+  /* Click targets */
+  --bp-target: 2rem;
+  --bp-target-primary: 2.5rem;
+
+  /* Typography */
+  --bp-font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --bp-font-mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  --bp-text-xs: 0.75rem;
+  --bp-text-sm: 0.875rem;
+  --bp-text-base: 1rem;
+
+  /* Borders */
+  --bp-radius: 2px;
+  --bp-border: 1px solid var(--bp-line);
+  --bp-border-control: 1px solid var(--bp-line-control);
+  --bp-tick: 10px; /* arm length of a corner tick */
+
+  /* Layers */
+  --bp-z-canvas: 0;
+  --bp-z-overlay: 10;
+  --bp-z-panel: 20;
+  --bp-z-header: 30;
+  --bp-z-tooltip: 50;
+
+  --bp-motion: 120ms ease-out;
+}
+
+/* For low-vision users or bright rooms. Set on <html>. */
+.high-contrast-mode {
+  --bp-canvas: #050d1a;
+  --bp-surface: #050d1a;
+  --bp-raised: #0b1830;
+  --bp-text: #ffffff;
+  --bp-text-muted: #ffffff;
+  --bp-link: #cbe5ff;
+  --bp-line: rgb(255 255 255 / 0.5);
+  --bp-line-control: rgb(255 255 255 / 0.8);
+  --bp-grid-minor: rgb(255 255 255 / 0.07);
+  --bp-grid-major: rgb(255 255 255 / 0.15);
+  --bp-model: #d6e8fb;
+  --bp-ground-axis: #7d9dc9;
+  --bp-ground-line: #2c4a75;
+}
+
+/* Exposes the tokens as Tailwind utilities, such as `bg-surface` and `text-muted`. */
+@theme inline {
+  --color-canvas: var(--bp-canvas);
+  --color-surface: var(--bp-surface);
+  --color-raised: var(--bp-raised);
+  --color-chalk: var(--bp-text);
+  --color-muted: var(--bp-text-muted);
+  --color-line: var(--bp-line);
+  --color-accent: var(--bp-accent);
+  --color-constraint: var(--bp-constraint);
+  --color-danger: var(--bp-danger-text);
+  --font-sans: var(--bp-font-sans);
+  --font-mono: var(--bp-font-mono);
+}

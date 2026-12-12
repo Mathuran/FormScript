@@ -2,6 +2,7 @@ import { useHydrated } from "@tanstack/react-router";
 import { useState } from "react";
 import { MAX_REPAIRS } from "../hooks/useAiCad";
 import { MAX_PROMPT_LENGTH } from "../server/ai-cad";
+import { Tooltip } from "./Tooltip";
 import type { FormEvent, KeyboardEvent } from "react";
 import type { AiCadStatus } from "../hooks/useAiCad";
 
@@ -58,7 +59,7 @@ export function PromptBar({ status, isBusy, onSubmit, onCancel, onUndo }: Prompt
       method="post"
       onSubmit={handleSubmit}
       aria-label="Describe a model"
-      className="space-y-2 border-b border-slate-800 px-4 py-3 lg:col-span-2"
+      className="studio-prompt bg-surface border-line space-y-2 border-b px-4 py-3"
     >
       <div className="flex items-end gap-3">
         <textarea
@@ -70,35 +71,41 @@ export function PromptBar({ status, isBusy, onSubmit, onCancel, onUndo }: Prompt
           maxLength={MAX_PROMPT_LENGTH}
           rows={1}
           placeholder="Describe a new model, or a change to this one"
-          className="field-sizing-content max-h-32 min-w-0 flex-1 resize-none rounded-md border border-slate-700 bg-slate-900 px-3 py-2 outline-none read-only:text-slate-400 focus:border-sky-500"
+          className="field read-only:text-muted field-sizing-content max-h-32 min-h-10 min-w-0 flex-1 resize-none"
         />
         {isBusy ? (
-          <button
-            type="button"
-            onClick={onCancel}
-            className="rounded-md border border-slate-700 px-3 py-2 hover:bg-slate-900"
-          >
+          <button type="button" onClick={onCancel} className="btn btn-lg">
             Cancel
           </button>
         ) : (
-          <button
-            type="submit"
-            disabled={!hydrated || !prompt.trim()}
-            className="rounded-md bg-sky-600 px-3 py-2 font-medium hover:bg-sky-500 disabled:opacity-60"
+          <Tooltip
+            label="Shift+Enter for a new line. Generate:"
+            shortcut="Enter"
+            align="end"
+            side="bottom"
           >
-            Generate
-          </button>
+            {(describedBy) => (
+              <button
+                type="submit"
+                disabled={!hydrated || !prompt.trim()}
+                aria-describedby={describedBy}
+                className="btn btn-primary"
+              >
+                Generate
+              </button>
+            )}
+          </Tooltip>
         )}
       </div>
       <div className="flex items-baseline gap-3 text-sm empty:hidden">
-        <p role="status" className="text-slate-400 empty:hidden">
+        <p role="status" className="text-muted empty:hidden">
           {describeProgress(status)}
         </p>
-        <p role="alert" className="text-red-400 empty:hidden">
+        <p role="alert" className="alert">
           {status.phase === "failed" && status.message}
         </p>
         {onUndo && !isBusy && (
-          <button type="button" onClick={onUndo} className="shrink-0 text-sky-400 underline">
+          <button type="button" onClick={onUndo} className="link shrink-0">
             Undo AI change
           </button>
         )}

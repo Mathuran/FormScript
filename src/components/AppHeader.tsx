@@ -1,6 +1,7 @@
 import { useHydrated, useRouteContext, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { authClient } from "../lib/auth-client";
+import { ContrastToggle } from "./ContrastToggle";
 import { DiscardDialog } from "./DiscardDialog";
 import { useErrorToast } from "./toast";
 import type { ReactNode } from "react";
@@ -15,8 +16,7 @@ interface AppHeaderProps {
   hasUnsavedChanges?: boolean;
 }
 
-export const headerButtonClass =
-  "rounded-md border border-slate-700 px-3 py-1.5 text-sm hover:bg-slate-900 disabled:opacity-50 disabled:hover:bg-transparent";
+export const headerButtonClass = "btn";
 
 /** The signed-in header: page title, page controls, who you are, and sign out. */
 export function AppHeader({
@@ -53,23 +53,28 @@ export function AppHeader({
   }
 
   return (
-    <header
-      className={`flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-slate-800 px-4 py-3 ${className}`}
-    >
-      <div className="flex min-w-0 flex-1 items-center gap-4">{children}</div>
-      {actions}
-      <p className="max-w-48 truncate text-right text-sm" title={user.email}>
-        {user.name}
-        <span className="block truncate text-xs text-slate-400">{user.email}</span>
-      </p>
-      <button
-        type="button"
-        onClick={() => (hasUnsavedChanges ? setIsConfirming(true) : void signOut())}
-        disabled={!hydrated || isSigningOut}
-        className={headerButtonClass}
-      >
-        Sign Out
-      </button>
+    <header className={`titleblock flex-wrap ${className}`}>
+      <div className="titleblock-cell flex-1 basis-72 flex-row items-center justify-start gap-4">
+        {children}
+      </div>
+      {actions && <div className="titleblock-cell shrink-0">{actions}</div>}
+      <div className="titleblock-cell max-sm:hidden">
+        <p className="max-w-48 truncate text-sm" title={user.email}>
+          {user.name}
+          <span className="text-muted block truncate text-xs">{user.email}</span>
+        </p>
+      </div>
+      <div className="titleblock-cell flex-row items-center gap-2">
+        <ContrastToggle />
+        <button
+          type="button"
+          onClick={() => (hasUnsavedChanges ? setIsConfirming(true) : void signOut())}
+          disabled={!hydrated || isSigningOut}
+          className={headerButtonClass}
+        >
+          Sign Out
+        </button>
+      </div>
       {isConfirming && (
         <DiscardDialog
           title="Sign out without saving?"

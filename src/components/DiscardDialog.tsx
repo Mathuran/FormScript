@@ -20,25 +20,17 @@ export function DiscardDialog({ title, confirmLabel, onConfirm, onCancel }: Disc
         event.preventDefault();
         onCancel();
       }}
-      className="m-auto w-full max-w-sm rounded-lg border border-slate-700 bg-slate-900 p-5 text-slate-100 backdrop:bg-black/60"
+      className="bg-surface text-chalk border-line m-auto w-full max-w-sm rounded-xs border p-5 backdrop:bg-black/70"
     >
       <h2 id="discard-title" className="font-semibold">
         {title}
       </h2>
-      <p className="mt-2 text-sm text-slate-400">Your unsaved changes will be lost.</p>
+      <p className="text-muted mt-2 text-sm">Your unsaved changes will be lost.</p>
       <div className="mt-5 flex justify-end gap-2">
-        <button
-          type="button"
-          onClick={onCancel}
-          className="rounded-md border border-slate-700 px-3 py-1.5 text-sm hover:bg-slate-800"
-        >
+        <button type="button" onClick={onCancel} className="btn">
           Keep editing
         </button>
-        <button
-          type="button"
-          onClick={onConfirm}
-          className="rounded-md bg-red-700 px-3 py-1.5 text-sm font-medium hover:bg-red-600"
-        >
+        <button type="button" onClick={onConfirm} className="btn btn-danger">
           {confirmLabel}
         </button>
       </div>

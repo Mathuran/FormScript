@@ -15,15 +15,15 @@ export const Route = createFileRoute("/_authed/dashboard")({
   errorComponent: LibraryError,
 });
 
-const cardClass = "flex flex-col gap-3 rounded-lg border border-slate-800 bg-slate-900/50 p-4";
+const cardClass = "panel paper flex flex-col gap-3 p-4";
 
 function Dashboard() {
   const models = Route.useLoaderData();
 
   return (
-    <>
+    <div className="drafting-grid min-h-dvh">
       <AppHeader>
-        <h1 className="truncate font-semibold">FormScript</h1>
+        <h1 className="truncate font-mono font-medium tracking-[0.2em] uppercase">FormScript</h1>
       </AppHeader>
       <main className="mx-auto max-w-5xl space-y-10 p-6">
         <section aria-labelledby="library-heading" className="space-y-4">
@@ -31,17 +31,14 @@ function Dashboard() {
             <h2 id="library-heading" className="text-xl font-semibold tracking-tight">
               Your library
             </h2>
-            <Link
-              to="/studio/new"
-              className="rounded-md bg-sky-600 px-3 py-2 text-sm font-medium hover:bg-sky-500"
-            >
+            <Link to="/studio/new" className="btn btn-primary">
               New model
             </Link>
           </div>
           {models.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-slate-700 p-8 text-center">
+            <div className="border-line bg-surface rounded-xs border border-dashed p-8 text-center">
               <p className="font-medium">No saved models yet</p>
-              <p className="mt-1 text-sm text-slate-400">
+              <p className="text-muted mt-1 text-sm">
                 Start a new model or open a template below, then press Save to keep it here.
               </p>
             </div>
@@ -62,7 +59,7 @@ function Dashboard() {
             {TEMPLATES.map((template) => (
               <li key={template.id} className={cardClass}>
                 <h3 className="font-medium">{template.title}</h3>
-                <p className="flex-1 text-sm text-slate-400">{template.description}</p>
+                <p className="text-muted flex-1 text-sm">{template.description}</p>
                 <Link
                   to="/studio/new"
                   search={{ template: template.id }}
@@ -75,7 +72,7 @@ function Dashboard() {
           </ul>
         </section>
       </main>
-    </>
+    </div>
   );
 }
 
@@ -113,11 +110,11 @@ function ModelCard({ id, title, updatedAt }: ModelCardProps) {
     <li className={cardClass}>
       <div className="flex-1">
         <h3 className="truncate font-medium" title={title}>
-          <Link to="/studio/$modelId" params={{ modelId: id }} className="hover:text-sky-400">
+          <Link to="/studio/$modelId" params={{ modelId: id }} className="link">
             {title}
           </Link>
         </h3>
-        <p className="text-sm text-slate-400">Updated {DATE_FORMAT.format(updatedAt)}</p>
+        <p className="text-muted text-sm">Updated {DATE_FORMAT.format(updatedAt)}</p>
       </div>
       <div className="flex flex-wrap gap-2">
         <Link to="/studio/$modelId" params={{ modelId: id }} className={headerButtonClass}>
@@ -129,7 +126,7 @@ function ModelCard({ id, title, updatedAt }: ModelCardProps) {
               type="button"
               disabled={disabled}
               onClick={() => void change(() => deleteModel({ data: id }))}
-              className="rounded-md bg-red-700 px-3 py-1.5 text-sm font-medium hover:bg-red-600 disabled:opacity-50"
+              className="btn btn-danger"
             >
               Delete forever
             </button>
@@ -170,12 +167,12 @@ function ModelCard({ id, title, updatedAt }: ModelCardProps) {
 function LibraryError() {
   const router = useRouter();
   return (
-    <>
+    <div className="drafting-grid min-h-dvh">
       <AppHeader>
-        <h1 className="truncate font-semibold">FormScript</h1>
+        <h1 className="truncate font-mono font-medium tracking-[0.2em] uppercase">FormScript</h1>
       </AppHeader>
       <main className="mx-auto max-w-5xl space-y-3 p-6">
-        <p role="alert" className="text-red-400">
+        <p role="alert" className="alert">
           Could not load your library.
         </p>
         <button
@@ -186,6 +183,6 @@ function LibraryError() {
           Try again
         </button>
       </main>
-    </>
+    </div>
   );
 }

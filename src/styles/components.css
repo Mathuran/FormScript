@@ -1,0 +1,353 @@
+@layer components {
+  /* Small capitals, as lettered on a drawing. */
+  .label {
+    font-family: var(--bp-font-mono);
+    font-size: var(--bp-text-xs);
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--bp-text-muted);
+  }
+
+  .link {
+    color: var(--bp-link);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  .link:hover {
+    color: var(--bp-text);
+    text-decoration-thickness: 2px;
+  }
+
+  /* Buttons */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--bp-space-2);
+    min-width: var(--bp-target);
+    min-height: var(--bp-target);
+    padding: var(--bp-space-1) var(--bp-space-3);
+    border: var(--bp-border-control);
+    border-radius: var(--bp-radius);
+    font-size: var(--bp-text-sm);
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      background-color var(--bp-motion),
+      border-color var(--bp-motion);
+  }
+
+  .btn:hover {
+    background-color: var(--bp-hover);
+    border-color: var(--bp-text);
+  }
+
+  .btn:active {
+    background-color: var(--bp-press);
+  }
+
+  .btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+    background-color: transparent;
+    border-color: var(--bp-line-control);
+    border-style: dashed;
+  }
+
+  .btn-lg {
+    min-height: var(--bp-target-primary);
+    padding-inline: var(--bp-space-4);
+    font-size: var(--bp-text-base);
+  }
+
+  /* The one main action in a view. Chalk fill: amber is reserved for selection. */
+  .btn-primary,
+  .btn-primary:hover,
+  .btn-primary:disabled {
+    background-color: var(--bp-text);
+    border-color: var(--bp-text);
+    color: var(--bp-surface);
+    min-height: var(--bp-target-primary);
+  }
+
+  .btn-primary:hover {
+    background-color: var(--bp-text-muted);
+  }
+
+  .btn-primary:disabled {
+    background-color: var(--bp-text);
+  }
+
+  /* Destroys something: a heavy coral outline and a warning mark, not colour alone. */
+  .btn-danger {
+    border: 2px solid var(--bp-constraint);
+    color: var(--bp-danger-text);
+  }
+
+  .btn-danger:hover {
+    border-color: var(--bp-danger-text);
+  }
+
+  .btn-danger::before {
+    content: "⚠" / "";
+  }
+
+  /* A toggle. Pressed is shown by colour, a heavier border and an underbar. */
+  .btn-tool[aria-pressed="true"] {
+    border-color: var(--bp-accent);
+    color: var(--bp-accent);
+    box-shadow:
+      inset 0 0 0 1px var(--bp-accent),
+      inset 0 -4px 0 var(--bp-accent);
+  }
+
+  /* Text and numeric inputs */
+  .field {
+    width: 100%;
+    min-height: var(--bp-target);
+    padding: var(--bp-space-2) var(--bp-space-3);
+    background-color: var(--bp-canvas);
+    border: var(--bp-border-control);
+    border-radius: var(--bp-radius);
+    color: var(--bp-text);
+  }
+
+  .field::placeholder {
+    color: var(--bp-text-muted);
+  }
+
+  .field:hover {
+    border-color: var(--bp-text);
+  }
+
+  .field:focus-visible {
+    border-color: var(--bp-accent);
+  }
+
+  .field:disabled,
+  .field:read-only {
+    border-style: dashed;
+  }
+
+  .field:disabled {
+    opacity: 0.55;
+  }
+
+  /* A numeric input with a unit suffix inside one outline, such as `mm`. */
+  .input-unit {
+    display: inline-flex;
+    align-items: center;
+    min-height: calc(var(--bp-target) + 2px); /* leaves the input a full target */
+    background-color: var(--bp-canvas);
+    border: var(--bp-border-control);
+    border-radius: var(--bp-radius);
+    font-family: var(--bp-font-mono);
+    font-size: var(--bp-text-sm);
+  }
+
+  .input-unit:focus-within {
+    border-color: var(--bp-accent);
+    outline: 2px solid var(--bp-accent);
+    outline-offset: 2px;
+  }
+
+  .input-unit:has(:disabled) {
+    border-style: dashed;
+    opacity: 0.55;
+  }
+
+  .input-unit > input {
+    align-self: stretch;
+    width: 5.5rem;
+    min-width: 0;
+    padding: var(--bp-space-1) var(--bp-space-2);
+    background: transparent;
+    border: 0;
+    outline: 0;
+    text-align: right;
+  }
+
+  .input-unit > [data-unit] {
+    padding-right: var(--bp-space-2);
+    color: var(--bp-text-muted);
+  }
+
+  /* Slider: a ruled line with a chalk marker, in a full-height hit area. */
+  .range {
+    appearance: none;
+    width: 100%;
+    height: var(--bp-target);
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .range::-webkit-slider-runnable-track {
+    height: 2px;
+    background: var(--bp-line-control);
+  }
+
+  .range::-webkit-slider-thumb {
+    appearance: none;
+    width: 12px;
+    height: 22px;
+    margin-top: -10px;
+    background: var(--bp-text);
+    border: 2px solid var(--bp-surface);
+    border-radius: var(--bp-radius);
+  }
+
+  .range::-moz-range-track {
+    height: 2px;
+    background: var(--bp-line-control);
+  }
+
+  .range::-moz-range-thumb {
+    width: 8px;
+    height: 18px;
+    background: var(--bp-text);
+    border: 2px solid var(--bp-surface);
+    border-radius: var(--bp-radius);
+  }
+
+  .range:hover::-webkit-slider-thumb,
+  .range:active::-webkit-slider-thumb {
+    background: var(--bp-accent);
+  }
+
+  .range:hover::-moz-range-thumb,
+  .range:active::-moz-range-thumb {
+    background: var(--bp-accent);
+  }
+
+  .range:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+
+  /* Accordion, built on native <details>. */
+  .accordion {
+    border-bottom: var(--bp-border);
+  }
+
+  .accordion > summary {
+    display: flex;
+    align-items: center;
+    gap: var(--bp-space-2);
+    min-height: var(--bp-target-primary);
+    padding-inline: var(--bp-space-4);
+    background-color: var(--bp-raised);
+    cursor: pointer;
+    list-style: none;
+  }
+
+  .accordion > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .accordion > summary::before {
+    content: "+" / "";
+    width: 1ch;
+    font-family: var(--bp-font-mono);
+  }
+
+  .accordion[open] > summary::before {
+    content: "−" / "";
+  }
+
+  .accordion > summary:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .accordion-body {
+    padding: var(--bp-space-4);
+  }
+
+  /* Tooltip with an optional shortcut badge. See components/Tooltip.tsx. */
+  .tooltip-anchor {
+    position: relative;
+    display: inline-flex;
+  }
+
+  .tooltip {
+    position: absolute;
+    bottom: 100%;
+    left: 50%;
+    z-index: var(--bp-z-tooltip);
+    display: flex;
+    align-items: center;
+    gap: var(--bp-space-2);
+    width: max-content;
+    max-width: 16rem;
+    padding: var(--bp-space-1) var(--bp-space-2);
+    background-color: var(--bp-raised);
+    border: var(--bp-border-control);
+    border-radius: var(--bp-radius);
+    color: var(--bp-text);
+    font-size: var(--bp-text-xs);
+    translate: -50% -6px;
+    visibility: hidden;
+    opacity: 0;
+    transition:
+      opacity var(--bp-motion),
+      visibility var(--bp-motion);
+  }
+
+  /* Bridges the gap, so the pointer can move onto the tooltip. */
+  .tooltip::after {
+    content: "";
+    position: absolute;
+    inset: 100% 0 auto;
+    height: 7px;
+  }
+
+  .tooltip[data-side="bottom"] {
+    top: 100%;
+    bottom: auto;
+    translate: -50% 6px;
+  }
+
+  .tooltip[data-side="bottom"]::after {
+    inset: auto 0 100%;
+  }
+
+  .tooltip[data-align="end"] {
+    left: auto;
+    right: 0;
+    translate: 0 -6px;
+  }
+
+  .tooltip[data-align="end"][data-side="bottom"] {
+    translate: 0 6px;
+  }
+
+  .tooltip-anchor:not([data-dismissed]):is(:hover, :has(:focus-visible)) > .tooltip {
+    visibility: visible;
+    opacity: 1;
+  }
+
+  .kbd {
+    padding: 0 var(--bp-space-1);
+    border: var(--bp-border-control);
+    border-bottom-width: 2px;
+    border-radius: var(--bp-radius);
+    font-family: var(--bp-font-mono);
+    font-size: var(--bp-text-xs);
+  }
+
+  /* Error text: a warning mark as well as the colour. */
+  .alert {
+    color: var(--bp-danger-text);
+    font-size: var(--bp-text-sm);
+  }
+
+  .alert::before {
+    content: "⚠ " / "";
+  }
+
+  .alert:empty {
+    display: none;
+  }
+}

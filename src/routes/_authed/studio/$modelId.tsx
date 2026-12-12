@@ -22,10 +22,10 @@ function SavedModel() {
 
 function ModelNotFound() {
   return (
-    <main className="mx-auto max-w-2xl space-y-4 p-8">
+    <main className="panel panel-ticked mx-auto mt-16 max-w-2xl space-y-4 p-8">
       <h1 className="text-2xl font-semibold tracking-tight">Model not found</h1>
-      <p className="text-slate-400">It may have been deleted, or it belongs to another account.</p>
-      <Link to="/dashboard" className="text-sky-400 underline">
+      <p className="text-muted">It may have been deleted, or it belongs to another account.</p>
+      <Link to="/dashboard" className="link">
         Back to dashboard
       </Link>
     </main>

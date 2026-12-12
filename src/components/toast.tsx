@@ -29,7 +29,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext value={showError}>
       {children}
-      <div role="alert" className="fixed right-4 bottom-4 z-50 flex max-w-sm flex-col gap-2">
+      <div
+        role="alert"
+        className="fixed right-4 bottom-4 z-(--bp-z-tooltip) flex max-w-sm flex-col gap-2"
+      >
         {toasts.map((toast) => (
           <ToastItem key={toast.id} toast={toast} onDismiss={dismiss} />
         ))}
@@ -45,13 +48,13 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: number)
   }, [toast.id, onDismiss]);
 
   return (
-    <div className="flex items-start gap-3 rounded-md border border-red-500/50 bg-red-950 px-4 py-3 text-sm text-red-100 shadow-lg">
-      <p>{toast.message}</p>
+    <div className="bg-raised border-constraint flex items-start gap-3 rounded-xs border-2 px-4 py-3">
+      <p className="alert">{toast.message}</p>
       <button
         type="button"
         aria-label="Dismiss"
         onClick={() => onDismiss(toast.id)}
-        className="text-red-300 hover:text-red-100"
+        className="btn"
       >
         ✕
       </button>

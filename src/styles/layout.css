@@ -1,0 +1,147 @@
+@layer components {
+  /* Title block: ruled cells, like the corner of a drawing sheet. */
+  .titleblock {
+    position: relative;
+    z-index: var(--bp-z-header);
+    display: flex;
+    align-items: stretch;
+    background-color: var(--bp-surface);
+    border-bottom: var(--bp-border);
+  }
+
+  .titleblock-cell {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    min-width: 0;
+    padding: var(--bp-space-2) var(--bp-space-4);
+    border-right: var(--bp-border);
+  }
+
+  .titleblock-cell:last-child {
+    border-right: 0;
+  }
+
+  /* The studio: title block, prompt row, then viewport and property inspector. */
+  .studio {
+    display: grid;
+    height: 100dvh;
+    grid-template-rows: auto auto minmax(0, 1.2fr) minmax(0, 1fr);
+    grid-template-areas:
+      "header"
+      "prompt"
+      "viewport"
+      "inspector";
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  @media (min-width: 64rem) {
+    .studio {
+      grid-template-rows: auto auto minmax(0, 1fr);
+      grid-template-columns: minmax(0, 1fr) 22rem;
+      grid-template-areas:
+        "header header"
+        "prompt prompt"
+        "viewport inspector";
+    }
+  }
+
+  .studio-header {
+    grid-area: header;
+  }
+
+  .studio-prompt {
+    grid-area: prompt;
+  }
+
+  .studio-viewport {
+    grid-area: viewport;
+    min-height: 0;
+  }
+
+  .studio-inspector {
+    grid-area: inspector;
+    min-height: 0;
+    overflow-y: auto;
+    border-top: var(--bp-border);
+  }
+
+  @media (min-width: 64rem) {
+    .studio-inspector {
+      border-top: 0;
+      border-left: var(--bp-border);
+    }
+  }
+
+  /* Minor and major drafting gridlines. Sits behind geometry, never over it. */
+  .drafting-grid {
+    background-color: var(--bp-canvas);
+    background-image:
+      linear-gradient(var(--bp-grid-major) 1px, transparent 1px),
+      linear-gradient(90deg, var(--bp-grid-major) 1px, transparent 1px),
+      linear-gradient(var(--bp-grid-minor) 1px, transparent 1px),
+      linear-gradient(90deg, var(--bp-grid-minor) 1px, transparent 1px);
+    background-size:
+      var(--bp-grid-major-size) var(--bp-grid-major-size),
+      var(--bp-grid-major-size) var(--bp-grid-major-size),
+      var(--bp-grid-minor-size) var(--bp-grid-minor-size),
+      var(--bp-grid-minor-size) var(--bp-grid-minor-size);
+    background-position: -1px -1px;
+  }
+
+  .statusbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--bp-space-2) var(--bp-space-6);
+    padding: var(--bp-space-2) var(--bp-space-3);
+    background-color: var(--bp-surface);
+    border-top: var(--bp-border);
+    font-size: var(--bp-text-sm);
+  }
+
+  /* A surface with a hairline border. Its corners are ticked while it holds focus. */
+  .panel {
+    position: relative;
+    background-color: var(--bp-surface);
+    border: var(--bp-border);
+    border-radius: var(--bp-radius);
+  }
+
+  .panel::after {
+    --tick-color: transparent;
+    content: "";
+    position: absolute;
+    inset: -5px;
+    pointer-events: none;
+    background:
+      linear-gradient(var(--tick-color), var(--tick-color)) left top / var(--bp-tick) 1px,
+      linear-gradient(var(--tick-color), var(--tick-color)) left top / 1px var(--bp-tick),
+      linear-gradient(var(--tick-color), var(--tick-color)) right top / var(--bp-tick) 1px,
+      linear-gradient(var(--tick-color), var(--tick-color)) right top / 1px var(--bp-tick),
+      linear-gradient(var(--tick-color), var(--tick-color)) left bottom / var(--bp-tick) 1px,
+      linear-gradient(var(--tick-color), var(--tick-color)) left bottom / 1px var(--bp-tick),
+      linear-gradient(var(--tick-color), var(--tick-color)) right bottom / var(--bp-tick) 1px,
+      linear-gradient(var(--tick-color), var(--tick-color)) right bottom / 1px var(--bp-tick);
+    background-repeat: no-repeat;
+  }
+
+  /* Ticks that are always drawn, for sheets and figures. */
+  .panel-ticked::after {
+    --tick-color: var(--bp-text-muted);
+  }
+
+  .panel:focus-within::after {
+    --tick-color: var(--bp-accent);
+  }
+
+  /* Faint paper grain. For panels only, never the drawing canvas. */
+  .paper {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .05 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  .high-contrast-mode .paper {
+    background-image: none;
+  }
+}
