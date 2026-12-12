@@ -7,4 +7,15 @@
   "observability": {
     "enabled": true,
   },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "formscript",
+      "database_id": "9a800fe5-4c5a-4ee3-b207-626ba32ec018",
+      "migrations_dir": "drizzle",
+    },
+  ],
+  "secrets": {
+    "required": ["BETTER_AUTH_SECRET", "BETTER_AUTH_URL"],
+  },
 }
