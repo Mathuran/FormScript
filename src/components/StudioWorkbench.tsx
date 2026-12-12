@@ -1,30 +1,100 @@
-import { ClientOnly, Link } from "@tanstack/react-router";
+import { ClientOnly, Link, useBlocker, useHydrated, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAiCad } from "../hooks/useAiCad";
 import { useOpenScadCompiler } from "../hooks/useOpenScadCompiler";
 import { parseScadParameters, updateScadParameter } from "../lib/scad-params";
+import { MAX_TITLE_LENGTH, copyTitle, forkModel, saveModel } from "../server/models";
+import { AppHeader, headerButtonClass } from "./AppHeader";
+import { DiscardDialog } from "./DiscardDialog";
 import { PromptBar } from "./PromptBar";
+import { useErrorToast } from "./toast";
 import { Viewport3D } from "./Viewport3D";
 import type { GeneratedModel } from "../server/ai-cad";
 import type { ScadParameter } from "../lib/scad-params";
 
 const SLIDER_DEBOUNCE_MS = 150;
 
-interface StudioWorkbenchProps {
+export interface WorkbenchModel {
+  /** Absent until the model is first saved. */
+  id?: string;
   title: string;
-  initialCode: string;
+  scadCode: string;
+  promptHistory: Array<string>;
 }
 
-export function StudioWorkbench({ title: initialTitle, initialCode }: StudioWorkbenchProps) {
-  const [title, setTitle] = useState(initialTitle);
+export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
+  const { id, scadCode: initialCode } = model;
+  const [title, setTitle] = useState(model.title);
   // The only source of truth: sliders are read from the code and write back to it. Never shown.
   const [code, setCode] = useState(initialCode);
+  /** The prompts that led to the model on screen, oldest first. */
+  const [promptHistory, setPromptHistory] = useState(model.promptHistory);
+  const [saved, setSaved] = useState(model);
   const parameters = useMemo(() => parseScadParameters(code), [code]);
   const { compile, isCompiling, stlBuffer, compileMs, failure } = useOpenScadCompiler();
   const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const { status, isBusy, generate, reset } = useAiCad({ compile, onModel: showModel });
+  const pendingPromptRef = useRef("");
   /** The model as it was before the latest prompt, so the user can go back. */
-  const [beforePrompt, setBeforePrompt] = useState<{ title: string; code: string } | null>(null);
+  const [beforePrompt, setBeforePrompt] = useState<Omit<WorkbenchModel, "id"> | null>(null);
+  const navigate = useNavigate();
+  const showError = useErrorToast();
+  const hydrated = useHydrated();
+  const [pending, setPending] = useState<"save" | "fork" | null>(null);
+
+  // What would be lost by leaving. An untouched new model or template is not worth a warning.
+  const hasUnsavedChanges =
+    title.trim() !== saved.title ||
+    code !== saved.scadCode ||
+    promptHistory !== saved.promptHistory;
+  // A model that has never been saved can always be saved.
+  const isDirty = id === undefined || hasUnsavedChanges;
+  // Covers links and the back button, and the browser's own prompt covers closing the tab.
+  const blocker = useBlocker({
+    shouldBlockFn: () => hasUnsavedChanges,
+    enableBeforeUnload: () => hasUnsavedChanges,
+    withResolver: true,
+  });
+  const canStore = hydrated && !isBusy && pending === null && title.trim() !== "";
+
+  // Only used once the work on screen is stored, so there is nothing to warn about.
+  const openModel = (modelId: string, replace: boolean) =>
+    navigate({ to: "/studio/$modelId", params: { modelId }, replace, ignoreBlocker: true });
+
+  async function save() {
+    setPending("save");
+    const snapshot = { title: title.trim(), scadCode: code, promptHistory };
+    try {
+      const result = await saveModel({
+        data: { ...(id === undefined ? {} : { id }), ...snapshot },
+      });
+      if (!result.ok) showError(result.error);
+      else if (id === undefined) await openModel(result.id, true);
+      else setSaved({ id, ...snapshot });
+    } catch {
+      showError("Could not save your model. Please try again.");
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function fork(modelId: string) {
+    setPending("fork");
+    try {
+      // With unsaved changes, the copy takes what is on screen and the original stays as it was.
+      const result = isDirty
+        ? await saveModel({
+            data: { title: copyTitle(title.trim()), scadCode: code, promptHistory },
+          })
+        : await forkModel({ data: modelId });
+      if (result.ok) await openModel(result.id, false);
+      else showError(result.error);
+    } catch {
+      showError("Could not fork your model. Please try again.");
+    } finally {
+      setPending(null);
+    }
+  }
 
   useEffect(() => {
     void compile(initialCode);
@@ -39,38 +109,89 @@ export function StudioWorkbench({ title: initialTitle, initialCode }: StudioWork
   }
 
   /** Receives every version the AI writes, including ones that turn out not to compile. */
-  function showModel(model: GeneratedModel) {
+  function showModel(generated: GeneratedModel) {
     clearTimeout(debounceRef.current);
-    setTitle(model.title);
-    setCode(model.scadCode);
+    setTitle(generated.title.slice(0, MAX_TITLE_LENGTH));
+    setCode(generated.scadCode);
+    setPromptHistory([...promptHistory, pendingPromptRef.current]);
     // Set here, not on submit, so a request that returns nothing keeps the older way back.
-    // `title` and `code` are from the render that sent the prompt: the sliders are locked until it ends.
-    setBeforePrompt({ title, code });
+    // These are from the render that sent the prompt: the controls are locked until it ends.
+    setBeforePrompt({ title, scadCode: code, promptHistory });
   }
 
   function undoPrompt() {
     if (!beforePrompt) return;
     clearTimeout(debounceRef.current);
     setTitle(beforePrompt.title);
-    setCode(beforePrompt.code);
+    setCode(beforePrompt.scadCode);
+    setPromptHistory(beforePrompt.promptHistory);
     setBeforePrompt(null);
     reset();
-    void compile(beforePrompt.code);
+    void compile(beforePrompt.scadCode);
+  }
+
+  function submitPrompt(prompt: string) {
+    pendingPromptRef.current = prompt;
+    return generate(prompt, code);
   }
 
   return (
     <main className="grid h-dvh grid-rows-[auto_auto_minmax(0,1fr)_minmax(0,1fr)] lg:grid-cols-[24rem_minmax(0,1fr)] lg:grid-rows-[auto_auto_minmax(0,1fr)]">
-      <header className="flex items-center gap-4 border-b border-slate-800 px-4 py-3 lg:col-span-2">
+      <AppHeader
+        className="lg:col-span-2"
+        hasUnsavedChanges={hasUnsavedChanges}
+        actions={
+          <div className="flex items-center gap-2">
+            <p role="status" className="text-xs text-slate-400">
+              {isDirty ? "Unsaved changes" : "Saved"}
+            </p>
+            <button
+              type="button"
+              onClick={() => void save()}
+              disabled={!canStore || !isDirty}
+              className="rounded-md bg-sky-600 px-3 py-1.5 text-sm font-medium hover:bg-sky-500 disabled:opacity-50"
+            >
+              {pending === "save" ? "Saving..." : "Save"}
+            </button>
+            <button
+              type="button"
+              onClick={id === undefined ? undefined : () => void fork(id)}
+              disabled={!canStore || id === undefined}
+              title={id === undefined ? "Save this model before forking it" : "Copy to a new model"}
+              className={headerButtonClass}
+            >
+              {pending === "fork" ? "Forking..." : "Fork"}
+            </button>
+          </div>
+        }
+      >
         <Link to="/dashboard" className="text-sm text-slate-400 hover:text-slate-100">
           Dashboard
         </Link>
-        <h1 className="truncate font-semibold">{title}</h1>
-      </header>
+        <h1 className="sr-only">{title}</h1>
+        <input
+          aria-label="Model title"
+          value={title}
+          onChange={(event) => setTitle(event.target.value)}
+          readOnly={!hydrated || isBusy}
+          maxLength={MAX_TITLE_LENGTH}
+          className="min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-2 py-1 font-semibold outline-none hover:border-slate-700 focus:border-sky-500"
+        />
+      </AppHeader>
+
+      {blocker.status === "blocked" && (
+        <DiscardDialog
+          title="Leave without saving?"
+          confirmLabel="Discard and leave"
+          onConfirm={blocker.proceed}
+          onCancel={blocker.reset}
+        />
+      )}
 
       <PromptBar
         status={status}
         isBusy={isBusy}
-        onSubmit={(prompt) => generate(prompt, code)}
+        onSubmit={submitPrompt}
         onCancel={reset}
         onUndo={beforePrompt ? undoPrompt : null}
       />

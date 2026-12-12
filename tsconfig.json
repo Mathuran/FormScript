@@ -15,5 +15,12 @@
     "skipLibCheck": true,
     "jsx": "react-jsx"
   },
-  "include": ["src", "env.d.ts", "worker-configuration.d.ts", "vite.config.ts", "drizzle.config.ts"]
+  "include": [
+    "src",
+    "scripts",
+    "env.d.ts",
+    "worker-configuration.d.ts",
+    "vite.config.ts",
+    "drizzle.config.ts"
+  ]
 }

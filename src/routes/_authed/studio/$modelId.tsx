@@ -1,6 +1,6 @@
 import { Link, createFileRoute, notFound } from "@tanstack/react-router";
 import { StudioWorkbench } from "../../../components/StudioWorkbench";
-import { getModel } from "../../../lib/models";
+import { getModel } from "../../../server/models";
 
 export const Route = createFileRoute("/_authed/studio/$modelId")({
   loader: async ({ params }) => {
@@ -8,14 +8,16 @@ export const Route = createFileRoute("/_authed/studio/$modelId")({
     if (!model) throw notFound();
     return model;
   },
+  // A cached copy could be older than what was last saved, and saving it would undo that.
+  gcTime: 0,
   component: SavedModel,
   notFoundComponent: ModelNotFound,
 });
 
 function SavedModel() {
-  const { id, title, scadCode } = Route.useLoaderData();
+  const model = Route.useLoaderData();
   // The key starts a fresh workbench when navigating from one model to another.
-  return <StudioWorkbench key={id} title={title} initialCode={scadCode} />;
+  return <StudioWorkbench key={model.id} model={model} />;
 }
 
 function ModelNotFound() {

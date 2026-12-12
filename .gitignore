@@ -5,5 +5,6 @@ dist/
 .tanstack/
 .dev.vars*
 .env*
+.seed-account.json
 .DS_Store
 !.dev.vars.example

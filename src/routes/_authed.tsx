@@ -1,4 +1,5 @@
 import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
+import { ToastProvider } from "../components/toast";
 import { getSession } from "../lib/session";
 
 // Every route under _authed requires a session. Server functions that touch user data
@@ -9,5 +10,13 @@ export const Route = createFileRoute("/_authed")({
     if (!session) throw redirect({ to: "/login" });
     return { user: session.user };
   },
-  component: Outlet,
+  component: AuthedLayout,
 });
+
+function AuthedLayout() {
+  return (
+    <ToastProvider>
+      <Outlet />
+    </ToastProvider>
+  );
+}
