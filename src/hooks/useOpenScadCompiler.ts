@@ -11,6 +11,9 @@ interface CompilerState {
   /** The last successful result. It stays available while compiling and after a failure. */
   stlBuffer: ArrayBuffer | null;
   compileMs: number | null;
+  /** What OpenSCAD printed during the last successful compile, such as warnings and echoes. */
+  stderr: string | null;
+  /** Why the latest compile failed. Kept until a newer compile finishes. */
   error: string | null;
 }
 
@@ -18,6 +21,7 @@ const initialState: CompilerState = {
   isCompiling: false,
   stlBuffer: null,
   compileMs: null,
+  stderr: null,
   error: null,
 };
 
@@ -90,7 +94,8 @@ function createCompiler(update: (change: Partial<CompilerState>) => void) {
         `Compilation stopped after ${COMPILE_TIMEOUT_MS / 1000} seconds. Try a simpler model.`,
       );
     } else if (message.ok) {
-      settle({ stlBuffer: message.stlBuffer, compileMs: message.compileMs, error: null });
+      const { stlBuffer, compileMs, stderr } = message;
+      settle({ stlBuffer, compileMs, stderr, error: null });
     } else if (message.crashed) {
       restart(message.stderr);
     } else {
@@ -101,7 +106,7 @@ function createCompiler(update: (change: Partial<CompilerState>) => void) {
   return {
     compile(scadCode: string) {
       const request = { id: String(++lastId), scadCode };
-      update({ isCompiling: true, error: null });
+      update({ isCompiling: true });
       if (running) queued = request;
       else run(request);
     },

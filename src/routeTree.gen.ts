@@ -14,6 +14,8 @@ import { Route as AuthedRouteImport } from './routes/_authed'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as SignupRouteImport } from './routes/signup'
 import { Route as AuthedDashboardRouteImport } from './routes/_authed/dashboard'
+import { Route as AuthedStudioModelIdRouteImport } from './routes/_authed/studio/$modelId'
+import { Route as AuthedStudioNewRouteImport } from './routes/_authed/studio/new'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 
 const IndexRoute = IndexRouteImport.update({
@@ -40,6 +42,16 @@ const AuthedDashboardRoute = AuthedDashboardRouteImport.update({
   path: '/dashboard',
   getParentRoute: () => AuthedRoute,
 } as any)
+const AuthedStudioModelIdRoute = AuthedStudioModelIdRouteImport.update({
+  id: '/studio/$modelId',
+  path: '/studio/$modelId',
+  getParentRoute: () => AuthedRoute,
+} as any)
+const AuthedStudioNewRoute = AuthedStudioNewRouteImport.update({
+  id: '/studio/new',
+  path: '/studio/new',
+  getParentRoute: () => AuthedRoute,
+} as any)
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
   path: '/api/auth/$',
@@ -51,6 +63,8 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/signup': typeof SignupRoute
   '/dashboard': typeof AuthedDashboardRoute
+  '/studio/$modelId': typeof AuthedStudioModelIdRoute
+  '/studio/new': typeof AuthedStudioNewRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
 }
 export interface FileRoutesByTo {
@@ -58,6 +72,8 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/signup': typeof SignupRoute
   '/dashboard': typeof AuthedDashboardRoute
+  '/studio/$modelId': typeof AuthedStudioModelIdRoute
+  '/studio/new': typeof AuthedStudioNewRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
 }
 export interface FileRoutesById {
@@ -67,13 +83,29 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/signup': typeof SignupRoute
   '/_authed/dashboard': typeof AuthedDashboardRoute
+  '/_authed/studio/$modelId': typeof AuthedStudioModelIdRoute
+  '/_authed/studio/new': typeof AuthedStudioNewRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/login' | '/signup' | '/dashboard' | '/api/auth/$'
+  fullPaths:
+    | '/'
+    | '/login'
+    | '/signup'
+    | '/dashboard'
+    | '/studio/$modelId'
+    | '/studio/new'
+    | '/api/auth/$'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/login' | '/signup' | '/dashboard' | '/api/auth/$'
+  to:
+    | '/'
+    | '/login'
+    | '/signup'
+    | '/dashboard'
+    | '/studio/$modelId'
+    | '/studio/new'
+    | '/api/auth/$'
   id:
     | '__root__'
     | '/'
@@ -81,6 +113,8 @@ export interface FileRouteTypes {
     | '/login'
     | '/signup'
     | '/_authed/dashboard'
+    | '/_authed/studio/$modelId'
+    | '/_authed/studio/new'
     | '/api/auth/$'
   fileRoutesById: FileRoutesById
 }
@@ -129,6 +163,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedDashboardRouteImport
       parentRoute: typeof AuthedRoute
     }
+    '/_authed/studio/$modelId': {
+      id: '/_authed/studio/$modelId'
+      path: '/studio/$modelId'
+      fullPath: '/studio/$modelId'
+      preLoaderRoute: typeof AuthedStudioModelIdRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/studio/new': {
+      id: '/_authed/studio/new'
+      path: '/studio/new'
+      fullPath: '/studio/new'
+      preLoaderRoute: typeof AuthedStudioNewRouteImport
+      parentRoute: typeof AuthedRoute
+    }
     '/api/auth/$': {
       id: '/api/auth/$'
       path: '/api/auth/$'
@@ -141,10 +189,14 @@ declare module '@tanstack/react-router' {
 
 interface AuthedRouteChildren {
   AuthedDashboardRoute: typeof AuthedDashboardRoute
+  AuthedStudioModelIdRoute: typeof AuthedStudioModelIdRoute
+  AuthedStudioNewRoute: typeof AuthedStudioNewRoute
 }
 
 const AuthedRouteChildren: AuthedRouteChildren = {
   AuthedDashboardRoute: AuthedDashboardRoute,
+  AuthedStudioModelIdRoute: AuthedStudioModelIdRoute,
+  AuthedStudioNewRoute: AuthedStudioNewRoute,
 }
 
 const AuthedRouteWithChildren =

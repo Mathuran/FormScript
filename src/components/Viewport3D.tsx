@@ -132,12 +132,15 @@ function createViewport(container: HTMLElement) {
   }
 
   return {
-    /** Replaces the model. Throws if the STL cannot be parsed, leaving the viewport empty. */
-    setModel(stlBuffer: ArrayBuffer | null) {
+    /**
+     * Replaces the model and returns its triangle count. Throws if the STL cannot be parsed,
+     * leaving the viewport empty.
+     */
+    setModel(stlBuffer: ArrayBuffer | null): number | null {
       clearModel();
       if (!stlBuffer) {
         framed = false;
-        return;
+        return null;
       }
       const { geometry, bounds } = parseStl(stlBuffer);
       mesh = new Mesh(geometry, material);
@@ -154,6 +157,8 @@ function createViewport(container: HTMLElement) {
       camera.updateProjectionMatrix();
       controls.maxDistance = bounds.radius * 50;
       controls.update();
+      // STLLoader geometry is not indexed: every three vertices make one triangle.
+      return geometry.getAttribute("position").count / 3;
     },
     setWireframe(wireframe: boolean) {
       material.wireframe = wireframe;
@@ -187,13 +192,25 @@ function downloadStl(stlBuffer: ArrayBuffer) {
 }
 
 const buttonClass =
-  "rounded-md border border-slate-700 bg-slate-900/80 px-3 py-1.5 text-sm hover:bg-slate-800 disabled:opacity-50 disabled:hover:bg-slate-900/80";
+  "rounded-md border border-slate-700 px-3 py-1.5 hover:bg-slate-800 disabled:opacity-50 disabled:hover:bg-transparent";
+
+function compileLabel(compileMs: number | null, isCompiling: boolean) {
+  if (compileMs !== null) return `${Math.max(1, Math.round(compileMs))} ms`;
+  return isCompiling ? "Compiling…" : "–";
+}
+
+interface Viewport3DProps {
+  stlBuffer: ArrayBuffer | null;
+  compileMs: number | null;
+  isCompiling: boolean;
+}
 
 /** Fills its parent, which must have a height. */
-export function Viewport3D({ stlBuffer }: { stlBuffer: ArrayBuffer | null }) {
+export function Viewport3D({ stlBuffer, compileMs, isCompiling }: Viewport3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<ReturnType<typeof createViewport> | null>(null);
   const [wireframe, setWireframe] = useState(false);
+  const [triangles, setTriangles] = useState<number | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
   // The effects below run in order, so the viewport exists before the model and mode are applied.
@@ -213,9 +230,10 @@ export function Viewport3D({ stlBuffer }: { stlBuffer: ArrayBuffer | null }) {
   useEffect(() => {
     if (!viewportRef.current) return;
     try {
-      viewportRef.current.setModel(stlBuffer);
+      setTriangles(viewportRef.current.setModel(stlBuffer));
       setProblem(null);
     } catch {
+      setTriangles(null);
       setProblem("This model could not be displayed.");
     }
   }, [stlBuffer]);
@@ -240,23 +258,37 @@ export function Viewport3D({ stlBuffer }: { stlBuffer: ArrayBuffer | null }) {
           {problem}
         </p>
       )}
-      <div className="absolute top-3 right-3 flex gap-2">
-        <button
-          type="button"
-          aria-pressed={wireframe}
-          onClick={() => setWireframe((current) => !current)}
-          className={`${buttonClass} aria-pressed:border-sky-500 aria-pressed:text-sky-400`}
-        >
-          Wireframe
-        </button>
-        <button
-          type="button"
-          disabled={!stlBuffer}
-          onClick={() => stlBuffer && downloadStl(stlBuffer)}
-          className={buttonClass}
-        >
-          Download .STL
-        </button>
+      <div className="absolute inset-x-3 bottom-3 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border border-slate-800 bg-slate-950/80 px-4 py-2 text-sm">
+        <dl className="flex gap-6">
+          <div className="flex gap-2">
+            <dt className="text-slate-400">Compile</dt>
+            <dd className={`tabular-nums ${isCompiling ? "animate-pulse text-sky-400" : ""}`}>
+              {compileLabel(compileMs, isCompiling)}
+            </dd>
+          </div>
+          <div className="flex gap-2">
+            <dt className="text-slate-400">Triangles</dt>
+            <dd className="tabular-nums">{triangles?.toLocaleString("en-US") ?? "–"}</dd>
+          </div>
+        </dl>
+        <div className="flex gap-2 sm:ml-auto">
+          <button
+            type="button"
+            aria-pressed={wireframe}
+            onClick={() => setWireframe((current) => !current)}
+            className={`${buttonClass} aria-pressed:border-sky-500 aria-pressed:text-sky-400`}
+          >
+            Wireframe
+          </button>
+          <button
+            type="button"
+            disabled={!stlBuffer}
+            onClick={() => stlBuffer && downloadStl(stlBuffer)}
+            className={buttonClass}
+          >
+            Download .STL
+          </button>
+        </div>
       </div>
     </div>
   );

@@ -10,7 +10,7 @@ export interface CompileStarted {
 }
 
 export type CompileResult =
-  | { id: string; ok: true; stlBuffer: ArrayBuffer; compileMs: number }
+  | { id: string; ok: true; stlBuffer: ArrayBuffer; compileMs: number; stderr: string }
   /** `crashed` means OpenSCAD itself failed to load or aborted, so the worker should be replaced. */
   | { id: string; ok: false; stderr: string; crashed: boolean };
 
@@ -88,7 +88,7 @@ async function compile({ id, scadCode }: CompileRequest) {
     }
 
     const stlBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-    post({ id, ok: true, stlBuffer, compileMs }, [stlBuffer]);
+    post({ id, ok: true, stlBuffer, compileMs, stderr: stderr.join("\n").trim() }, [stlBuffer]);
   } catch (error) {
     // C++ exceptions, such as a failed allocation, arrive as bare pointers with no message.
     const reason = error instanceof Error ? error.message : "it may have run out of memory.";

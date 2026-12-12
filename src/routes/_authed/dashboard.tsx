@@ -1,4 +1,4 @@
-import { createFileRoute, useRouter } from "@tanstack/react-router";
+import { Link, createFileRoute, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { authClient } from "../../lib/auth-client";
 
@@ -32,13 +32,21 @@ function Dashboard() {
       <p role="alert" className="text-sm text-red-400 empty:hidden">
         {error}
       </p>
-      <button
-        type="button"
-        onClick={() => void signOut()}
-        className="rounded-md border border-slate-700 px-3 py-2 hover:bg-slate-900"
-      >
-        Sign out
-      </button>
+      <div className="flex gap-3">
+        <Link
+          to="/studio/new"
+          className="rounded-md bg-sky-600 px-3 py-2 font-medium hover:bg-sky-500"
+        >
+          New model
+        </Link>
+        <button
+          type="button"
+          onClick={() => void signOut()}
+          className="rounded-md border border-slate-700 px-3 py-2 hover:bg-slate-900"
+        >
+          Sign out
+        </button>
+      </div>
     </main>
   );
 }

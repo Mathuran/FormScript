@@ -1,0 +1,31 @@
+import { Link, createFileRoute, notFound } from "@tanstack/react-router";
+import { StudioWorkbench } from "../../../components/StudioWorkbench";
+import { getModel } from "../../../lib/models";
+
+export const Route = createFileRoute("/_authed/studio/$modelId")({
+  loader: async ({ params }) => {
+    const model = await getModel({ data: params.modelId });
+    if (!model) throw notFound();
+    return model;
+  },
+  component: SavedModel,
+  notFoundComponent: ModelNotFound,
+});
+
+function SavedModel() {
+  const { id, title, scadCode } = Route.useLoaderData();
+  // The key starts a fresh workbench when navigating from one model to another.
+  return <StudioWorkbench key={id} title={title} initialCode={scadCode} />;
+}
+
+function ModelNotFound() {
+  return (
+    <main className="mx-auto max-w-2xl space-y-4 p-8">
+      <h1 className="text-2xl font-semibold tracking-tight">Model not found</h1>
+      <p className="text-slate-400">It may have been deleted, or it belongs to another account.</p>
+      <Link to="/dashboard" className="text-sky-400 underline">
+        Back to dashboard
+      </Link>
+    </main>
+  );
+}
