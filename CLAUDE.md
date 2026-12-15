@@ -1,5 +1,10 @@
 # FormScript: Engineering Standards & Directives
 
+## Branching
+
+- **`beta` is the working branch.** Branch from `beta` and open pull requests into `beta`.
+- **Never push or merge to `main`.** `main` holds the submitted take-home and stays frozen unless the owner says otherwise.
+
 ## Architecture Directives
 
 - **Runtime Stack**: TanStack Start, Vite (`@cloudflare/vite-plugin`), Cloudflare Workers, Cloudflare D1, Drizzle ORM.
