@@ -2,26 +2,9 @@ import { requireMcpAuth } from "@better-auth/mcp";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { createFileRoute } from "@tanstack/react-router";
 import { env } from "cloudflare:workers";
-import { eq } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/d1";
-import { oauthClient } from "../db/schema";
 import { MODELS_SCOPE, createAuth, mcpResource } from "../lib/auth";
+import { oauthActor } from "../server/agents";
 import { createFormScriptServer } from "../server/mcp/tools";
-import type { Actor } from "../server/workspace";
-
-/** Credits an agent's changes to the app the user connected, such as "Claude via MCP". */
-async function actorFor(userId: string, clientId: unknown): Promise<Actor> {
-  let name: string | null = null;
-  if (typeof clientId === "string") {
-    const [client] = await drizzle(env.DB)
-      .select({ name: oauthClient.name })
-      .from(oauthClient)
-      .where(eq(oauthClient.clientId, clientId))
-      .limit(1);
-    name = client?.name?.trim().slice(0, 60) || null;
-  }
-  return { userId, kind: "agent", label: `${name ?? "An agent"} via MCP` };
-}
 
 /**
  * The remote MCP server. Each request carries an OAuth access token issued by this app for
@@ -34,7 +17,10 @@ async function handle(request: Request) {
     async (authorized, claims) => {
       if (typeof claims.sub !== "string")
         return new Response("Token has no subject.", { status: 401 });
-      const actor = await actorFor(claims.sub, claims.azp ?? claims.client_id);
+      const clientId = claims.azp ?? claims.client_id;
+      const actor = typeof clientId === "string" ? await oauthActor(claims.sub, clientId) : null;
+      // The user disconnected this app in settings; make the client sign in again.
+      if (!actor) return disconnected();
       const handler = createMcpHandler(() => createFormScriptServer(actor), {
         responseMode: "json",
       });
@@ -43,6 +29,19 @@ async function handle(request: Request) {
     { resource: mcpResource(env), requiredScopes: [MODELS_SCOPE] },
   );
   return protectedHandler(request);
+}
+
+function disconnected() {
+  const metadata = new URL("/.well-known/oauth-protected-resource/mcp", env.BETTER_AUTH_URL);
+  return Response.json(
+    { jsonrpc: "2.0", error: { code: -32001, message: "This app was disconnected." }, id: null },
+    {
+      status: 401,
+      headers: {
+        "WWW-Authenticate": `Bearer error="invalid_token", error_description="This app was disconnected from FormScript", resource_metadata="${metadata.href}"`,
+      },
+    },
+  );
 }
 
 export const Route = createFileRoute("/mcp")({

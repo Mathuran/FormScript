@@ -154,6 +154,19 @@ Every edit makes a version labelled with the client's name ("Claude via MCP"), c
 user's kernel and returns diagnostics with line numbers, stats and a preview, so agents rarely need
 a separate render. The Studio sees the edits live. STL exports are kept in R2 (`EXPORTS`).
 
+### CLI, API keys and connected agents
+
+Coding agents work best with files, so `/api/v1` is a small HTTP API over the same workspace and
+[`cli/`](cli/README.md) is a dependency-free `formscript` command (`pull`, `push`, `watch`,
+`render`, `export`, `create`, `fork`). Requests use API keys from Better Auth's api-key plugin:
+made under Settings, shown once, stored hashed, prefixed `fs_` and limited to 300 requests a
+minute. Each write is credited to the key, such as "CLI key: laptop". A push names the version it
+was based on, so it never overwrites an agent's newer edit.
+
+Settings lists every connected agent, OAuth apps and API keys, with when it was last used.
+Disconnecting an app deletes its consent and tokens, and `/mcp` checks the consent on every call,
+so the app stops at once rather than when its access token expires.
+
 ### Sharing and forking
 
 Each model is private (owner and the owner's agents), unlisted (anyone with its link) or public

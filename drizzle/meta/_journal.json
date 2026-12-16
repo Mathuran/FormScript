@@ -57,6 +57,20 @@
       "when": 1797392168062,
       "tag": "20261216033608_add_sharing",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797392557866,
+      "tag": "20261216034237_add_api_keys",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1797392583122,
+      "tag": "20261216034303_add_agent_activity",
+      "breakpoints": true
     }
   ]
 }
