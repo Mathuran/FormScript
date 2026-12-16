@@ -1,0 +1,492 @@
+import { Buffer } from "node:buffer";
+import { McpServer } from "@modelcontextprotocol/server";
+import { env } from "cloudflare:workers";
+import { and, desc, eq } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/d1";
+import * as z from "zod";
+import { cadModels } from "../../db/schema";
+import { MAX_FILE_LENGTH, MAX_IMAGE_SIZE, MIN_IMAGE_SIZE, VIEW_NAMES } from "../../lib/kernel";
+import { unifiedDiff } from "../../lib/line-diff";
+import { parseScadParameters, updateScadParameter } from "../../lib/scad-params";
+import { storeExport } from "../exports";
+import { MAX_TITLE_LENGTH, copyTitle } from "../models";
+import { createModel, revert, workspace } from "../workspace";
+import { getHead, getVersion, listVersions, readFiles } from "../workspace/versions";
+import type { CallToolResult } from "@modelcontextprotocol/server";
+import type { KernelResult, ViewName } from "../../lib/kernel";
+import type { Actor, WriteResult } from "../workspace";
+
+/** A small picture comes back with every edit, so the agent sees what it changed. */
+const EDIT_PREVIEW_SIZE = 384;
+const DEFAULT_RENDER_SIZE = 768;
+
+const INSTRUCTIONS = `FormScript is a parametric CAD workspace. Models are OpenSCAD source files (units are millimetres, Z is up) that compile on the server.
+
+Workflow: list_models or create_model, read_file, then edit_file. Every edit makes a new version, compiles it, and returns errors with line numbers, geometry stats and a preview picture, so you rarely need to ask for feedback separately. Use render for close-ups from other angles, set_params to change Customizer values without touching code, and history, diff_versions and revert to compare or undo. The owner can watch your edits live in the FormScript Studio.
+
+Declare primary dimensions as top-level variables with Customizer ranges, such as \`width = 40; // [10:1:100]\`, so people can adjust them with sliders. No libraries are installed, and text() has no fonts.`;
+
+const modelId = z.string().describe("The model's id, from list_models or create_model.");
+const message = z
+  .string()
+  .max(500)
+  .optional()
+  .describe("A short note on what this change does, shown in the model's history.");
+
+type Content = CallToolResult["content"];
+
+const text = (value: string) => ({ type: "text" as const, text: value });
+const json = (value: unknown) => text(JSON.stringify(value, null, 2));
+const fail = (error: string): CallToolResult => ({ isError: true, content: [text(error)] });
+const png = (bytes: ArrayBuffer) => ({
+  type: "image" as const,
+  data: Buffer.from(bytes).toString("base64"),
+  mimeType: "image/png",
+});
+
+const NOT_FOUND = "No model with that id in this account. Use list_models to find one.";
+
+/** Line numbers make compiler errors and edits easy to match up. */
+function numbered(source: string) {
+  const lines = source.split("\n");
+  const width = String(lines.length).length;
+  return lines.map((line, index) => `${String(index + 1).padStart(width)}  ${line}`).join("\n");
+}
+
+/** The compile outcome as an agent needs it: errors first, then stats and pictures. */
+function describeCompile(result: KernelResult | undefined): Content {
+  if (!result) return [text("No compile ran.")];
+  if (!result.ok && result.reason === "source") {
+    return [json({ compiled: false, errors: result.diagnostics, log: result.log.slice(-4_000) })];
+  }
+  if (!result.ok)
+    return [json({ compiled: false, reason: result.reason, message: result.message })];
+  return [
+    json({
+      compiled: true,
+      stats: result.stats,
+      warnings: result.diagnostics,
+      echo: result.echoes,
+      compileMs: result.compileMs,
+    }),
+    ...result.views.map((view) => png(view.png)),
+  ];
+}
+
+function describeWrite(result: WriteResult): CallToolResult {
+  if (!result.ok) return fail(result.error);
+  const { version } = result;
+  const head = text(
+    result.changed
+      ? `Saved version ${version.number}.`
+      : `Nothing changed; the model is still at version ${version.number}.`,
+  );
+  return { content: [head, ...describeCompile(result.compile)] };
+}
+
+/** One registered tool server per request, acting for the signed-in user through one client. */
+export function createFormScriptServer(actor: Actor) {
+  const db = drizzle(env.DB);
+  const server = new McpServer(
+    { name: "formscript", title: "FormScript", version: "1.0.0" },
+    { instructions: INSTRUCTIONS },
+  );
+
+  async function findModel(id: string) {
+    const [model] = await db
+      .select()
+      .from(cadModels)
+      .where(and(eq(cadModels.id, id), eq(cadModels.userId, actor.userId)))
+      .limit(1);
+    return model ?? null;
+  }
+
+  const write = (
+    id: string,
+    changes: Record<string, string | null>,
+    note: string,
+    entry?: string,
+  ) =>
+    workspace(id).write(
+      id,
+      actor,
+      { changes, message: note, ...(entry === undefined ? {} : { entry }) },
+      { views: ["iso"], imageSize: EDIT_PREVIEW_SIZE, wait: true },
+    );
+
+  server.registerTool(
+    "list_models",
+    {
+      title: "List models",
+      description: "Lists the user's models, most recently changed first.",
+      inputSchema: z.object({}),
+      annotations: { readOnlyHint: true },
+    },
+    async () => {
+      const models = await db
+        .select({
+          id: cadModels.id,
+          title: cadModels.title,
+          version: cadModels.headVersion,
+          entryFile: cadModels.entryFile,
+          updatedAt: cadModels.updatedAt,
+        })
+        .from(cadModels)
+        .where(eq(cadModels.userId, actor.userId))
+        .orderBy(desc(cadModels.updatedAt))
+        .limit(100);
+      return { content: [json(models)] };
+    },
+  );
+
+  server.registerTool(
+    "create_model",
+    {
+      title: "Create a model",
+      description:
+        "Creates a model from OpenSCAD source and compiles it. Pass `source` for a one-file model, or `files` and `entry` for several files.",
+      inputSchema: z.object({
+        title: z.string().min(1).max(MAX_TITLE_LENGTH),
+        source: z.string().max(MAX_FILE_LENGTH).optional().describe("The source of main.scad."),
+        files: z
+          .record(z.string(), z.string().max(MAX_FILE_LENGTH))
+          .optional()
+          .describe("Paths such as main.scad or lib/gear.scad, mapped to their source."),
+        entry: z.string().optional().describe("The file to compile. Defaults to main.scad."),
+      }),
+    },
+    async ({ title, source, files, entry }) => {
+      const allFiles = files ?? { "main.scad": source ?? "" };
+      const created = await createModel(
+        actor,
+        {
+          title: title.trim(),
+          files: allFiles,
+          entry: entry ?? "main.scad",
+          message: `Created by ${actor.label}`,
+        },
+        { checkInBackground: false },
+      );
+      if (!created.ok) return fail(created.error);
+      const compiled = await workspace(created.id).compileHead(created.id, actor.userId, {
+        views: ["iso"],
+        imageSize: EDIT_PREVIEW_SIZE,
+        wait: true,
+      });
+      return {
+        content: [
+          text(`Created model ${created.id} at version 1.`),
+          ...describeCompile(compiled?.result),
+        ],
+      };
+    },
+  );
+
+  server.registerTool(
+    "fork_model",
+    {
+      title: "Fork a model",
+      description: "Copies one of the user's models, with all its files, as a new model.",
+      inputSchema: z.object({ model_id: modelId }),
+    },
+    async ({ model_id }) => {
+      const source = await findModel(model_id);
+      if (!source) return fail(NOT_FOUND);
+      const created = await createModel(actor, {
+        title: copyTitle(source.title),
+        description: source.description,
+        files: await readFiles(env.DB, model_id),
+        entry: source.entryFile,
+        message: `Forked from "${source.title}" at version ${source.headVersion}`,
+      });
+      return created.ok ? { content: [text(`Created model ${created.id}.`)] } : fail(created.error);
+    },
+  );
+
+  server.registerTool(
+    "read_file",
+    {
+      title: "Read a file",
+      description:
+        "Returns a file's source with line numbers, the model's file list, and the Customizer parameters of the entry file.",
+      inputSchema: z.object({
+        model_id: modelId,
+        path: z.string().optional().describe("Defaults to the entry file."),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ model_id, path }) => {
+      const model = await findModel(model_id);
+      if (!model) return fail(NOT_FOUND);
+      const files = await readFiles(env.DB, model_id);
+      const file = path ?? model.entryFile;
+      const source = files[file];
+      if (source === undefined)
+        return fail(`No file "${file}". Files: ${Object.keys(files).join(", ")}`);
+      return {
+        content: [
+          json({
+            title: model.title,
+            version: model.headVersion,
+            entryFile: model.entryFile,
+            files: Object.keys(files),
+            parameters: parseScadParameters(files[model.entryFile] ?? ""),
+          }),
+          text(`${file}:\n${numbered(source)}`),
+        ],
+      };
+    },
+  );
+
+  server.registerTool(
+    "edit_file",
+    {
+      title: "Edit a file",
+      description:
+        "Changes one file and saves a new version, then compiles it and returns errors, stats and an iso preview. Pass `old_string` and `new_string` to replace text that occurs exactly once, `content` to write the whole file (or create it), or `delete: true` to remove it.",
+      inputSchema: z.object({
+        model_id: modelId,
+        path: z.string().describe("Such as main.scad or lib/gear.scad."),
+        old_string: z.string().optional(),
+        new_string: z.string().optional(),
+        content: z.string().max(MAX_FILE_LENGTH).optional(),
+        delete: z.boolean().optional(),
+        make_entry: z.boolean().optional().describe("Make this file the one that compiles."),
+        message,
+      }),
+    },
+    async (input) => {
+      const model = await findModel(input.model_id);
+      if (!model) return fail(NOT_FOUND);
+      const files = await readFiles(env.DB, input.model_id);
+      const current = files[input.path];
+      let next: string | null;
+
+      if (input.delete) {
+        if (current === undefined) return fail(`No file "${input.path}".`);
+        next = null;
+      } else if (input.content !== undefined) {
+        next = input.content;
+      } else if (input.old_string !== undefined && input.new_string !== undefined) {
+        if (current === undefined)
+          return fail(`No file "${input.path}". Use content to create it.`);
+        const count = current.split(input.old_string).length - 1;
+        if (count === 0)
+          return fail("old_string was not found. Read the file again and copy the text exactly.");
+        if (count > 1)
+          return fail(
+            `old_string occurs ${count} times. Include more surrounding text so it is unique.`,
+          );
+        next = current.replace(input.old_string, () => input.new_string ?? "");
+      } else {
+        return fail("Pass old_string and new_string, content, or delete.");
+      }
+
+      const note =
+        input.message ?? (next === null ? `Deleted ${input.path}` : `Edited ${input.path}`);
+      return describeWrite(
+        await write(
+          input.model_id,
+          { [input.path]: next },
+          note,
+          input.make_entry ? input.path : undefined,
+        ),
+      );
+    },
+  );
+
+  server.registerTool(
+    "set_params",
+    {
+      title: "Set parameters",
+      description:
+        'Changes Customizer values in the entry file, such as {"width": 60}, without touching other code. Saves a new version and compiles it.',
+      inputSchema: z.object({
+        model_id: modelId,
+        values: z.record(z.string(), z.number()),
+        message,
+      }),
+    },
+    async ({ model_id, values, message: note }) => {
+      const model = await findModel(model_id);
+      if (!model) return fail(NOT_FOUND);
+      const files = await readFiles(env.DB, model_id);
+      let source = files[model.entryFile] ?? "";
+      const known = new Set(parseScadParameters(source).map((parameter) => parameter.name));
+      const unknown = Object.keys(values).filter((name) => !known.has(name));
+      if (unknown.length > 0) {
+        return fail(
+          `Unknown parameters: ${unknown.join(", ")}. Known: ${[...known].join(", ") || "none"}.`,
+        );
+      }
+      for (const [name, value] of Object.entries(values))
+        source = updateScadParameter(source, name, value);
+      const summary = Object.entries(values)
+        .map(([name, value]) => `${name} = ${value}`)
+        .join(", ");
+      return describeWrite(
+        await write(model_id, { [model.entryFile]: source }, note ?? `Set ${summary}`),
+      );
+    },
+  );
+
+  server.registerTool(
+    "render",
+    {
+      title: "Render views",
+      description:
+        "Compiles the current version and returns PNG pictures from the requested angles.",
+      inputSchema: z.object({
+        model_id: modelId,
+        views: z.array(z.enum(VIEW_NAMES)).min(1).max(4).optional().describe("Defaults to iso."),
+        size: z.number().int().min(MIN_IMAGE_SIZE).max(MAX_IMAGE_SIZE).optional(),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ model_id, views, size }) => {
+      if (!(await findModel(model_id))) return fail(NOT_FOUND);
+      const wanted: Array<ViewName> = views ?? ["iso"];
+      const compiled = await workspace(model_id).compileHead(model_id, actor.userId, {
+        views: [...new Set(wanted)],
+        imageSize: size ?? DEFAULT_RENDER_SIZE,
+        wait: true,
+      });
+      if (!compiled) return fail("This model has no versions yet.");
+      return {
+        content: [text(`Version ${compiled.version}:`), ...describeCompile(compiled.result)],
+      };
+    },
+  );
+
+  server.registerTool(
+    "inspect",
+    {
+      title: "Inspect geometry",
+      description:
+        "Compiles the current version and returns its bounding box, volume, triangle count, manifold check and parameters, without pictures.",
+      inputSchema: z.object({ model_id: modelId }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ model_id }) => {
+      const model = await findModel(model_id);
+      if (!model) return fail(NOT_FOUND);
+      const compiled = await workspace(model_id).compileHead(model_id, actor.userId, {
+        views: [],
+        imageSize: EDIT_PREVIEW_SIZE,
+        wait: true,
+      });
+      if (!compiled) return fail("This model has no versions yet.");
+      return {
+        content: [
+          json({ version: compiled.version, parameters: parseScadParameters(model.scadCode) }),
+          ...describeCompile(compiled.result),
+        ],
+      };
+    },
+  );
+
+  server.registerTool(
+    "history",
+    {
+      title: "Version history",
+      description:
+        "Lists a model's versions, newest first, with author, message and whether each compiled.",
+      inputSchema: z.object({
+        model_id: modelId,
+        limit: z.number().int().min(1).max(100).optional(),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ model_id, limit }) => {
+      if (!(await findModel(model_id))) return fail(NOT_FOUND);
+      const versions = await listVersions(env.DB, model_id, limit ?? 20);
+      return {
+        content: [
+          json(
+            versions.map((version) => ({
+              version: version.number,
+              author: version.author.label,
+              message: version.message,
+              at: new Date(version.createdAt).toISOString(),
+              compiled: version.check?.status ?? "unknown",
+            })),
+          ),
+        ],
+      };
+    },
+  );
+
+  server.registerTool(
+    "diff_versions",
+    {
+      title: "Compare versions",
+      description:
+        "A unified diff of every file between two versions. `to` defaults to the newest.",
+      inputSchema: z.object({
+        model_id: modelId,
+        from: z.number().int().min(1),
+        to: z.number().int().min(1).optional(),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ model_id, from, to }) => {
+      if (!(await findModel(model_id))) return fail(NOT_FOUND);
+      const older = await getVersion(env.DB, model_id, from);
+      const newer =
+        to === undefined ? await getHead(env.DB, model_id) : await getVersion(env.DB, model_id, to);
+      if (!older || !newer)
+        return fail("One of those versions does not exist. Use history to list them.");
+      const newerFiles = "files" in newer ? newer.files : {};
+      const paths = [...new Set([...Object.keys(older.files), ...Object.keys(newerFiles)])].sort();
+      const diff = paths
+        .map((path) => unifiedDiff(path, older.files[path], newerFiles[path]))
+        .join("");
+      return { content: [text(diff || "No differences.")] };
+    },
+  );
+
+  server.registerTool(
+    "revert",
+    {
+      title: "Restore a version",
+      description:
+        "Makes an older version current again by saving its files as a new version, so nothing is lost.",
+      inputSchema: z.object({ model_id: modelId, version: z.number().int().min(1) }),
+    },
+    async ({ model_id, version }) => {
+      if (!(await findModel(model_id))) return fail(NOT_FOUND);
+      return describeWrite(
+        await revert(model_id, actor, version, {
+          views: ["iso"],
+          imageSize: EDIT_PREVIEW_SIZE,
+          wait: true,
+        }),
+      );
+    },
+  );
+
+  server.registerTool(
+    "export",
+    {
+      title: "Export STL",
+      description:
+        "Compiles the current version and returns a download link for a binary STL, valid for an hour.",
+      inputSchema: z.object({ model_id: modelId }),
+    },
+    async ({ model_id }) => {
+      const model = await findModel(model_id);
+      if (!model) return fail(NOT_FOUND);
+      const compiled = await workspace(model_id).compileHead(model_id, actor.userId, {
+        views: [],
+        imageSize: EDIT_PREVIEW_SIZE,
+        wait: true,
+      });
+      if (!compiled) return fail("This model has no versions yet.");
+      if (!compiled.result.ok) return { isError: true, content: describeCompile(compiled.result) };
+      const link = await storeExport(compiled.result.stl, model.title, compiled.version);
+      return { content: [json({ version: compiled.version, ...link })] };
+    },
+  );
+
+  return server;
+}
