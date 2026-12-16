@@ -123,6 +123,37 @@ loads an agent's edit straight away; otherwise it offers to load it.
 The Studio's History panel lists versions and restores any of them as a new version, so nothing is
 lost. Titles and prompt history are not versioned.
 
+### Agents over MCP
+
+`/mcp` is a remote MCP server (Streamable HTTP) for Claude, ChatGPT, Gemini, Cursor and any other
+MCP client. Add `https://<your FormScript host>/mcp` as a custom connector; the client discovers the
+sign-in through `/.well-known/oauth-protected-resource/mcp` and opens FormScript's login and
+consent pages.
+
+Better Auth is the OAuth 2.1 authorization server (`@better-auth/mcp`): PKCE, dynamic client
+registration, Client ID Metadata Documents, refresh tokens and revocation, all stored in D1.
+Access tokens are JWTs for the `/mcp` audience and must carry the `models` scope, which lets the
+agent read, create, edit and fork any model the user owns. Nothing is shared between users.
+
+| Tool            | What it does                                                        |
+| --------------- | ------------------------------------------------------------------- |
+| `list_models`   | The user's models, newest first                                     |
+| `create_model`  | Creates and compiles a model from one or several files              |
+| `fork_model`    | Copies a model and all its files                                    |
+| `read_file`     | A file with line numbers, the file list and the Customizer values   |
+| `edit_file`     | Replaces text, rewrites, deletes or adds a file, or changes entry   |
+| `set_params`    | Changes Customizer values without touching other code               |
+| `render`        | Pictures from up to four angles                                     |
+| `inspect`       | Bounding box, volume, triangle count, watertightness and parameters |
+| `history`       | Versions with author, message and check result                      |
+| `diff_versions` | Unified diff between two versions                                   |
+| `revert`        | Restores a version as a new version                                 |
+| `export`        | A signed STL download link, valid for an hour                       |
+
+Every edit makes a version labelled with the client's name ("Claude via MCP"), compiles it on the
+user's kernel and returns diagnostics with line numbers, stats and a preview, so agents rarely need
+a separate render. The Studio sees the edits live. STL exports are kept in R2 (`EXPORTS`).
+
 ### Interface
 
 A blueprint-and-chalk design system with a high-contrast mode. See
@@ -132,12 +163,6 @@ needs no account.
 ## 3. Roadmap and architectural extensions for the Casper Studios team
 
 None of these is built yet.
-
-### An MCP endpoint at `/api/mcp`
-
-Expose the workstation core to Claude Desktop, with tools to list, read, create and update models and
-their parameters. It needs its own token authentication (browser cookies do not apply) and the same
-per-user scoping and spend cap. Server compiles, above, are the first step.
 
 ### Visual validation
 
@@ -208,7 +233,8 @@ pnpm db:seed
 
 Use `pnpm run deploy`, not `pnpm deploy`, which is a different built-in pnpm command.
 
-To deploy your own copy, create a D1 database, put its id in `wrangler.jsonc`, set the three
+To deploy your own copy, create a D1 database, put its id in `wrangler.jsonc`, create the R2
+bucket with `wrangler r2 bucket create formscript-exports`, set the three
 variables with `wrangler secret put` (using your deployed URL), run the remote migrations, then
 deploy. Server compiles need the Workers Paid plan, which includes Containers, and Docker on the
 machine that deploys, to build the image.

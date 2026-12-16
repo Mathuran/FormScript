@@ -1,4 +1,4 @@
-import { Link, useHydrated, useRouter } from "@tanstack/react-router";
+import { useHydrated, useLocation, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { authClient } from "../lib/auth-client";
 import { SiteHeader } from "./SiteHeader";
@@ -11,12 +11,29 @@ const copy = {
   signup: { title: "Create your account", submit: "Sign up", pending: "Creating account…" },
 } as const;
 
+/** The signed query of an OAuth request that sent the user here to sign in, or "". */
+function useOAuthSearch() {
+  const search = useLocation({ select: (location) => location.searchStr });
+  return isOAuthSearch(search) ? search : "";
+}
+
+/** An authorization request from an app such as Claude carries a signed query. */
+export function isOAuthSearch(search: string) {
+  const params = new URLSearchParams(search);
+  return params.has("client_id") && params.has("sig");
+}
+
+function isOAuthContinuation(data: unknown) {
+  return typeof data === "object" && data !== null && "redirect" in data && "url" in data;
+}
+
 export function AuthForm({ mode }: { mode: Mode }) {
   const router = useRouter();
   // Submitting before hydration would be a native form post, so hold the button until then.
   const hydrated = useHydrated();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const oauthSearch = useOAuthSearch();
 
   async function submit(form: FormData) {
     const field = (name: string) => {
@@ -38,6 +55,9 @@ export function AuthForm({ mode }: { mode: Mode }) {
         setPending(false);
         return;
       }
+      // Signing in for an app such as Claude: the auth client follows the URL that continues
+      // the OAuth flow, so stay on this page until it does.
+      if (isOAuthContinuation(result.data)) return;
       await router.navigate({ to: "/dashboard" });
     } catch {
       setError("Could not reach the server. Check your connection and try again.");
@@ -97,9 +117,10 @@ export function AuthForm({ mode }: { mode: Mode }) {
 
           <p className="text-muted text-sm">
             {mode === "login" ? "No account yet? " : "Already have an account? "}
-            <Link to={mode === "login" ? "/signup" : "/login"} className="link">
+            {/* A plain link keeps an OAuth request's signed query on the other form too. */}
+            <a href={`${mode === "login" ? "/signup" : "/login"}${oauthSearch}`} className="link">
               {mode === "login" ? "Sign up" : "Log in"}
-            </Link>
+            </a>
           </p>
         </form>
       </main>

@@ -20,6 +20,9 @@ export interface NewModel {
   message: string;
 }
 
+/** How a write is compiled when the caller does not wait for it: a check with no pictures. */
+const BACKGROUND_CHECK: CompileOptions = { views: [], imageSize: 512, wait: false };
+
 /**
  * Creates a model owned by `actor.userId` with its files and first version, then compiles it on
  * the server after the response. Returns the new id, or why the files are not valid.
@@ -27,6 +30,7 @@ export interface NewModel {
 export async function createModel(
   actor: Actor,
   model: NewModel,
+  { checkInBackground = true }: { checkInBackground?: boolean } = {},
 ): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   const problem = checkFiles(model.files, model.entry);
   if (problem) return { ok: false, error: problem };
@@ -60,12 +64,17 @@ export async function createModel(
       authorLabel: actor.label,
     }),
   ]);
-  waitUntil(workspace(id).compileVersion(id, actor.userId, 1));
+  if (checkInBackground) waitUntil(workspace(id).compileVersion(id, actor.userId, 1));
   return { ok: true, id };
 }
 
 /** Writes an older version's files as a new version. The caller must have checked ownership. */
-export async function revert(modelId: string, actor: Actor, number: number) {
+export async function revert(
+  modelId: string,
+  actor: Actor,
+  number: number,
+  options: CompileOptions = BACKGROUND_CHECK,
+) {
   const target = await getVersion(env.DB, modelId, number);
   if (!target) return { ok: false as const, error: `Version ${number} does not exist.` };
   const current = await readFiles(env.DB, modelId);
@@ -73,9 +82,14 @@ export async function revert(modelId: string, actor: Actor, number: number) {
   for (const path of Object.keys(current)) {
     if (!(path in target.files)) changes[path] = null;
   }
-  return workspace(modelId).write(modelId, actor, {
-    changes,
-    entry: target.entryFile,
-    message: `Restored version ${number}`,
-  });
+  return workspace(modelId).write(
+    modelId,
+    actor,
+    {
+      changes,
+      entry: target.entryFile,
+      message: `Restored version ${number}`,
+    },
+    options,
+  );
 }

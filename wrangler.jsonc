@@ -16,6 +16,8 @@
       "migrations_dir": "drizzle",
     },
   ],
+  // STL files agents export, served through short-lived signed links (src/server/exports.ts).
+  "r2_buckets": [{ "binding": "EXPORTS", "bucket_name": "formscript-exports" }],
   // One CadKernel per user, each owning that user's OpenSCAD container, and one ModelWorkspace
   // per model, the only writer of its files and versions.
   "durable_objects": {
