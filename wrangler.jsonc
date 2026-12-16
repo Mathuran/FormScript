@@ -16,9 +16,13 @@
       "migrations_dir": "drizzle",
     },
   ],
-  // One CadKernel per user, each owning that user's OpenSCAD container.
+  // One CadKernel per user, each owning that user's OpenSCAD container, and one ModelWorkspace
+  // per model, the only writer of its files and versions.
   "durable_objects": {
-    "bindings": [{ "name": "KERNEL", "class_name": "CadKernel" }],
+    "bindings": [
+      { "name": "KERNEL", "class_name": "CadKernel" },
+      { "name": "WORKSPACE", "class_name": "ModelWorkspace" },
+    ],
   },
   "containers": [
     {
@@ -31,6 +35,7 @@
   ],
   "exports": {
     "CadKernel": { "type": "durable-object", "storage": "sqlite" },
+    "ModelWorkspace": { "type": "durable-object", "storage": "sqlite" },
   },
   "secrets": {
     "required": ["BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "OPENROUTER_API_KEY"],
