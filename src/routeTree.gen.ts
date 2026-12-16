@@ -11,15 +11,18 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthedRouteImport } from './routes/_authed'
+import { Route as GalleryRouteImport } from './routes/gallery'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as McpRouteImport } from './routes/mcp'
 import { Route as SignupRouteImport } from './routes/signup'
 import { Route as AuthedDashboardRouteImport } from './routes/_authed/dashboard'
+import { Route as MSlugRouteImport } from './routes/m/$slug'
 import { Route as OauthConsentRouteImport } from './routes/oauth/consent'
 import { Route as AuthedStudioModelIdRouteImport } from './routes/_authed/studio/$modelId'
 import { Route as AuthedStudioNewRouteImport } from './routes/_authed/studio/new'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiExportsExportIdRouteImport } from './routes/api/exports/$exportId'
+import { Route as ApiThumbnailsSlugRouteImport } from './routes/api/thumbnails/$slug'
 import { Route as ApiModelsModelIdLiveRouteImport } from './routes/api/models/$modelId/live'
 
 const IndexRoute = IndexRouteImport.update({
@@ -29,6 +32,11 @@ const IndexRoute = IndexRouteImport.update({
 } as any)
 const AuthedRoute = AuthedRouteImport.update({
   id: '/_authed',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const GalleryRoute = GalleryRouteImport.update({
+  id: '/gallery',
+  path: '/gallery',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
@@ -50,6 +58,11 @@ const AuthedDashboardRoute = AuthedDashboardRouteImport.update({
   id: '/dashboard',
   path: '/dashboard',
   getParentRoute: () => AuthedRoute,
+} as any)
+const MSlugRoute = MSlugRouteImport.update({
+  id: '/m/$slug',
+  path: '/m/$slug',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const OauthConsentRoute = OauthConsentRouteImport.update({
   id: '/oauth/consent',
@@ -76,6 +89,11 @@ const ApiExportsExportIdRoute = ApiExportsExportIdRouteImport.update({
   path: '/api/exports/$exportId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiThumbnailsSlugRoute = ApiThumbnailsSlugRouteImport.update({
+  id: '/api/thumbnails/$slug',
+  path: '/api/thumbnails/$slug',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiModelsModelIdLiveRoute = ApiModelsModelIdLiveRouteImport.update({
   id: '/api/models/$modelId/live',
   path: '/api/models/$modelId/live',
@@ -84,97 +102,118 @@ const ApiModelsModelIdLiveRoute = ApiModelsModelIdLiveRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/gallery': typeof GalleryRoute
   '/login': typeof LoginRoute
   '/mcp': typeof McpRoute
   '/signup': typeof SignupRoute
   '/dashboard': typeof AuthedDashboardRoute
+  '/m/$slug': typeof MSlugRoute
   '/oauth/consent': typeof OauthConsentRoute
   '/studio/$modelId': typeof AuthedStudioModelIdRoute
   '/studio/new': typeof AuthedStudioNewRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/exports/$exportId': typeof ApiExportsExportIdRoute
+  '/api/thumbnails/$slug': typeof ApiThumbnailsSlugRoute
   '/api/models/$modelId/live': typeof ApiModelsModelIdLiveRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/gallery': typeof GalleryRoute
   '/login': typeof LoginRoute
   '/mcp': typeof McpRoute
   '/signup': typeof SignupRoute
   '/dashboard': typeof AuthedDashboardRoute
+  '/m/$slug': typeof MSlugRoute
   '/oauth/consent': typeof OauthConsentRoute
   '/studio/$modelId': typeof AuthedStudioModelIdRoute
   '/studio/new': typeof AuthedStudioNewRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/exports/$exportId': typeof ApiExportsExportIdRoute
+  '/api/thumbnails/$slug': typeof ApiThumbnailsSlugRoute
   '/api/models/$modelId/live': typeof ApiModelsModelIdLiveRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/_authed': typeof AuthedRouteWithChildren
+  '/gallery': typeof GalleryRoute
   '/login': typeof LoginRoute
   '/mcp': typeof McpRoute
   '/signup': typeof SignupRoute
   '/_authed/dashboard': typeof AuthedDashboardRoute
+  '/m/$slug': typeof MSlugRoute
   '/oauth/consent': typeof OauthConsentRoute
   '/_authed/studio/$modelId': typeof AuthedStudioModelIdRoute
   '/_authed/studio/new': typeof AuthedStudioNewRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/exports/$exportId': typeof ApiExportsExportIdRoute
+  '/api/thumbnails/$slug': typeof ApiThumbnailsSlugRoute
   '/api/models/$modelId/live': typeof ApiModelsModelIdLiveRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/gallery'
     | '/login'
     | '/mcp'
     | '/signup'
     | '/dashboard'
+    | '/m/$slug'
     | '/oauth/consent'
     | '/studio/$modelId'
     | '/studio/new'
     | '/api/auth/$'
     | '/api/exports/$exportId'
+    | '/api/thumbnails/$slug'
     | '/api/models/$modelId/live'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/gallery'
     | '/login'
     | '/mcp'
     | '/signup'
     | '/dashboard'
+    | '/m/$slug'
     | '/oauth/consent'
     | '/studio/$modelId'
     | '/studio/new'
     | '/api/auth/$'
     | '/api/exports/$exportId'
+    | '/api/thumbnails/$slug'
     | '/api/models/$modelId/live'
   id:
     | '__root__'
     | '/'
     | '/_authed'
+    | '/gallery'
     | '/login'
     | '/mcp'
     | '/signup'
     | '/_authed/dashboard'
+    | '/m/$slug'
     | '/oauth/consent'
     | '/_authed/studio/$modelId'
     | '/_authed/studio/new'
     | '/api/auth/$'
     | '/api/exports/$exportId'
+    | '/api/thumbnails/$slug'
     | '/api/models/$modelId/live'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AuthedRoute: typeof AuthedRouteWithChildren
+  GalleryRoute: typeof GalleryRoute
   LoginRoute: typeof LoginRoute
   McpRoute: typeof McpRoute
   SignupRoute: typeof SignupRoute
+  MSlugRoute: typeof MSlugRoute
   OauthConsentRoute: typeof OauthConsentRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiExportsExportIdRoute: typeof ApiExportsExportIdRoute
+  ApiThumbnailsSlugRoute: typeof ApiThumbnailsSlugRoute
   ApiModelsModelIdLiveRoute: typeof ApiModelsModelIdLiveRoute
 }
 
@@ -192,6 +231,13 @@ declare module '@tanstack/react-router' {
       path: ''
       fullPath: '/'
       preLoaderRoute: typeof AuthedRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/gallery': {
+      id: '/gallery'
+      path: '/gallery'
+      fullPath: '/gallery'
+      preLoaderRoute: typeof GalleryRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/login': {
@@ -221,6 +267,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/dashboard'
       preLoaderRoute: typeof AuthedDashboardRouteImport
       parentRoute: typeof AuthedRoute
+    }
+    '/m/$slug': {
+      id: '/m/$slug'
+      path: '/m/$slug'
+      fullPath: '/m/$slug'
+      preLoaderRoute: typeof MSlugRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/oauth/consent': {
       id: '/oauth/consent'
@@ -257,6 +310,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiExportsExportIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/thumbnails/$slug': {
+      id: '/api/thumbnails/$slug'
+      path: '/api/thumbnails/$slug'
+      fullPath: '/api/thumbnails/$slug'
+      preLoaderRoute: typeof ApiThumbnailsSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/models/$modelId/live': {
       id: '/api/models/$modelId/live'
       path: '/api/models/$modelId/live'
@@ -285,12 +345,15 @@ const AuthedRouteWithChildren =
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AuthedRoute: AuthedRouteWithChildren,
+  GalleryRoute: GalleryRoute,
   LoginRoute: LoginRoute,
   McpRoute: McpRoute,
   SignupRoute: SignupRoute,
+  MSlugRoute: MSlugRoute,
   OauthConsentRoute: OauthConsentRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiExportsExportIdRoute: ApiExportsExportIdRoute,
+  ApiThumbnailsSlugRoute: ApiThumbnailsSlugRoute,
   ApiModelsModelIdLiveRoute: ApiModelsModelIdLiveRoute,
 }
 export const routeTree = rootRouteImport

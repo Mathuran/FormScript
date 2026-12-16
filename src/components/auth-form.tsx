@@ -1,6 +1,7 @@
 import { useHydrated, useLocation, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { authClient } from "../lib/auth-client";
+import { safeNextPath } from "../lib/sharing";
 import { SiteHeader } from "./SiteHeader";
 import type { FormEvent } from "react";
 
@@ -11,10 +12,20 @@ const copy = {
   signup: { title: "Create your account", submit: "Sign up", pending: "Creating account…" },
 } as const;
 
-/** The signed query of an OAuth request that sent the user here to sign in, or "". */
-function useOAuthSearch() {
+/**
+ * What to carry over to the other form: the signed query of an OAuth request that sent the user
+ * here to sign in, or the page to return to afterwards.
+ */
+function useCarriedSearch() {
   const search = useLocation({ select: (location) => location.searchStr });
-  return isOAuthSearch(search) ? search : "";
+  if (isOAuthSearch(search)) return { search, next: null };
+  const next = nextPath(search);
+  return { search: next ? `?next=${encodeURIComponent(next)}` : "", next };
+}
+
+/** The page inside this site to open after signing in, from `?next=`. */
+export function nextPath(search: string) {
+  return safeNextPath(new URLSearchParams(search).get("next"));
 }
 
 /** An authorization request from an app such as Claude carries a signed query. */
@@ -33,7 +44,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
   const hydrated = useHydrated();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const oauthSearch = useOAuthSearch();
+  const carried = useCarriedSearch();
 
   async function submit(form: FormData) {
     const field = (name: string) => {
@@ -58,7 +69,8 @@ export function AuthForm({ mode }: { mode: Mode }) {
       // Signing in for an app such as Claude: the auth client follows the URL that continues
       // the OAuth flow, so stay on this page until it does.
       if (isOAuthContinuation(result.data)) return;
-      await router.navigate({ to: "/dashboard" });
+      if (carried.next) await router.navigate({ href: carried.next });
+      else await router.navigate({ to: "/dashboard" });
     } catch {
       setError("Could not reach the server. Check your connection and try again.");
       setPending(false);
@@ -118,7 +130,10 @@ export function AuthForm({ mode }: { mode: Mode }) {
           <p className="text-muted text-sm">
             {mode === "login" ? "No account yet? " : "Already have an account? "}
             {/* A plain link keeps an OAuth request's signed query on the other form too. */}
-            <a href={`${mode === "login" ? "/signup" : "/login"}${oauthSearch}`} className="link">
+            <a
+              href={`${mode === "login" ? "/signup" : "/login"}${carried.search}`}
+              className="link"
+            >
               {mode === "login" ? "Sign up" : "Log in"}
             </a>
           </p>

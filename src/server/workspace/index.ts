@@ -16,6 +16,8 @@ export interface NewModel {
   files: Record<string, string>;
   entry: string;
   promptHistoryJson?: string;
+  /** The model this one copies. */
+  forkedFromId?: string;
   /** Recorded on version 1. */
   message: string;
 }
@@ -52,6 +54,7 @@ export async function createModel(
       promptHistoryJson: model.promptHistoryJson ?? "[]",
       entryFile: model.entry,
       headVersion: 1,
+      forkedFromId: model.forkedFromId ?? null,
     }),
     db.insert(modelFiles).values(fileRows),
     db.insert(modelVersions).values({

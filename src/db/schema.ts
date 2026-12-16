@@ -133,10 +133,24 @@ export const cadModels = sqliteTable(
     entryFile: text("entryFile").notNull().default("main.scad"),
     /** The newest version's number, 0 before the first. */
     headVersion: integer("headVersion").notNull().default(0),
+    /** Private: owner only. Unlisted: anyone with the share link. Public: also in the gallery. */
+    visibility: text("visibility", { enum: ["private", "unlisted", "public"] })
+      .notNull()
+      .default("private"),
+    /** The id in the model's share link, /m/<shareSlug>. Made the first time it is shared. */
+    shareSlug: text("shareSlug").unique(),
+    /** The model this one was forked from. Kept after the original is deleted. */
+    forkedFromId: text("forkedFromId"),
+    /** The version shown by the gallery thumbnail in R2, if one was rendered. */
+    thumbnailVersion: integer("thumbnailVersion"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (table) => [index("cad_models_userId_idx").on(table.userId)],
+  (table) => [
+    index("cad_models_userId_idx").on(table.userId),
+    index("cad_models_visibility_updatedAt_idx").on(table.visibility, table.updatedAt),
+    index("cad_models_forkedFromId_idx").on(table.forkedFromId),
+  ],
 );
 
 const modelId = () =>

@@ -41,6 +41,9 @@ export type WriteResult =
     }
   | { ok: false; error: string };
 
+/** Gallery thumbnails are square PNGs of the iso view. */
+const THUMBNAIL_SIZE = 512;
+
 const NO_COMPILE: CompileOptions = { views: [], imageSize: 512, wait: false };
 
 /**
@@ -181,21 +184,55 @@ export class ModelWorkspace extends DurableObject<Env> {
     options: CompileOptions,
   ): Promise<KernelResult> {
     const [model] = await drizzle(this.env.DB)
-      .select({ entryFile: cadModels.entryFile })
+      .select({
+        entryFile: cadModels.entryFile,
+        visibility: cadModels.visibility,
+        headVersion: cadModels.headVersion,
+      })
       .from(cadModels)
       .where(eq(cadModels.id, modelId))
       .limit(1);
+    // A public model's gallery thumbnail follows its newest version, from the same compile.
+    const thumbnail =
+      model?.visibility === "public" &&
+      number === model.headVersion &&
+      !options.views.includes("iso");
     const result = await compileOnServer(userId, modelId, {
       language: "openscad",
       files,
       entry: model?.entryFile ?? "main.scad",
-      views: options.views,
-      imageSize: Math.min(options.imageSize, MAX_IMAGE_SIZE),
+      views: thumbnail ? [...options.views, "iso"] : options.views,
+      imageSize: Math.min(
+        thumbnail ? Math.max(options.imageSize, THUMBNAIL_SIZE) : options.imageSize,
+        MAX_IMAGE_SIZE,
+      ),
     });
     const check = toCheck(result);
     if (check.status !== "skipped") await this.#recordCheck(modelId, number, check);
     this.#broadcast({ type: "check", number, check });
-    return result;
+    if (!result.ok) return result;
+    if (model?.visibility === "public" && number === model.headVersion) {
+      const iso = result.views.find((view) => view.view === "iso");
+      if (iso) await this.#storeThumbnail(modelId, number, iso.png);
+    }
+    return thumbnail
+      ? { ...result, views: result.views.filter((view) => view.view !== "iso") }
+      : result;
+  }
+
+  async #storeThumbnail(modelId: string, number: number, png: ArrayBuffer) {
+    await this.env.EXPORTS.put(`thumbnails/${modelId}.png`, png, {
+      httpMetadata: { contentType: "image/png" },
+    });
+    await drizzle(this.env.DB)
+      .update(cadModels)
+      .set({ thumbnailVersion: number })
+      .where(eq(cadModels.id, modelId));
+  }
+
+  /** Renders the gallery thumbnail of a public model's newest version. */
+  async refreshThumbnail(modelId: string, userId: string) {
+    await this.compileHead(modelId, userId, { views: [], imageSize: THUMBNAIL_SIZE, wait: true });
   }
 
   async #recordCheck(

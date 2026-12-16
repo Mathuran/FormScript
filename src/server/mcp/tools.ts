@@ -6,10 +6,12 @@ import { drizzle } from "drizzle-orm/d1";
 import * as z from "zod";
 import { cadModels } from "../../db/schema";
 import { MAX_FILE_LENGTH, MAX_IMAGE_SIZE, MIN_IMAGE_SIZE, VIEW_NAMES } from "../../lib/kernel";
+import { VISIBILITIES } from "../../lib/sharing";
 import { unifiedDiff } from "../../lib/line-diff";
 import { parseScadParameters, updateScadParameter } from "../../lib/scad-params";
 import { storeExport } from "../exports";
-import { MAX_TITLE_LENGTH, copyTitle } from "../models";
+import { MAX_TITLE_LENGTH } from "../models";
+import { findReadable, forkReadable, searchGallery, setVisibility, shareUrl } from "../sharing";
 import { createModel, revert, workspace } from "../workspace";
 import { getHead, getVersion, listVersions, readFiles } from "../workspace/versions";
 import type { CallToolResult } from "@modelcontextprotocol/server";
@@ -24,9 +26,16 @@ const INSTRUCTIONS = `FormScript is a parametric CAD workspace. Models are OpenS
 
 Workflow: list_models or create_model, read_file, then edit_file. Every edit makes a new version, compiles it, and returns errors with line numbers, geometry stats and a preview picture, so you rarely need to ask for feedback separately. Use render for close-ups from other angles, set_params to change Customizer values without touching code, and history, diff_versions and revert to compare or undo. The owner can watch your edits live in the FormScript Studio.
 
+Other people's unlisted and public models are read-only: read_file, render, inspect and export work on them by share link, and fork_model copies one into the user's account to edit. search_gallery finds public models; share_model sets who can see one of the user's models.
+
 Declare primary dimensions as top-level variables with Customizer ranges, such as \`width = 40; // [10:1:100]\`, so people can adjust them with sliders. No libraries are installed, and text() has no fonts.`;
 
 const modelId = z.string().describe("The model's id, from list_models or create_model.");
+const anyModel = z
+  .string()
+  .describe(
+    "One of the user's model ids, or the share link (or slug) of anyone's unlisted or public model, such as from search_gallery.",
+  );
 const message = z
   .string()
   .max(500)
@@ -45,6 +54,8 @@ const png = (bytes: ArrayBuffer) => ({
 });
 
 const NOT_FOUND = "No model with that id in this account. Use list_models to find one.";
+const NOT_VISIBLE =
+  "No model you can see matches that. Use list_models for the user's models, or search_gallery for public ones.";
 
 /** Line numbers make compiler errors and edits easy to match up. */
 function numbered(source: string) {
@@ -99,6 +110,11 @@ export function createFormScriptServer(actor: Actor) {
       .where(and(eq(cadModels.id, id), eq(cadModels.userId, actor.userId)))
       .limit(1);
     return model ?? null;
+  }
+
+  /** The user's model, or anyone's unlisted or public one. Read-only tools use this. */
+  async function findVisible(ref: string) {
+    return (await findReadable(ref, actor.userId))?.model ?? null;
   }
 
   const write = (
@@ -186,20 +202,60 @@ export function createFormScriptServer(actor: Actor) {
     "fork_model",
     {
       title: "Fork a model",
-      description: "Copies one of the user's models, with all its files, as a new model.",
-      inputSchema: z.object({ model_id: modelId }),
+      description:
+        "Copies a model, with all its files, into the user's account as a new private model that you can edit. Works on the user's models and on anyone's unlisted or public model.",
+      inputSchema: z.object({ model_id: anyModel }),
     },
     async ({ model_id }) => {
-      const source = await findModel(model_id);
-      if (!source) return fail(NOT_FOUND);
-      const created = await createModel(actor, {
-        title: copyTitle(source.title),
-        description: source.description,
-        files: await readFiles(env.DB, model_id),
-        entry: source.entryFile,
-        message: `Forked from "${source.title}" at version ${source.headVersion}`,
-      });
+      const created = await forkReadable(actor, model_id, MAX_TITLE_LENGTH);
       return created.ok ? { content: [text(`Created model ${created.id}.`)] } : fail(created.error);
+    },
+  );
+
+  server.registerTool(
+    "share_model",
+    {
+      title: "Share a model",
+      description:
+        "Sets who can see one of the user's models: private (only the user), unlisted (anyone with the link) or public (also listed in the gallery). Returns the share link. Ask the user before making a model public.",
+      inputSchema: z.object({ model_id: modelId, visibility: z.enum(VISIBILITIES) }),
+    },
+    async ({ model_id, visibility }) => {
+      const result = await setVisibility(model_id, actor.userId, visibility);
+      if (!result.ok) return fail(result.error);
+      return { content: [json({ visibility: result.visibility, shareUrl: result.shareUrl })] };
+    },
+  );
+
+  server.registerTool(
+    "search_gallery",
+    {
+      title: "Search the gallery",
+      description:
+        "Finds public models by words in their title or description, newest first. Pass a result's shareUrl to read_file, render or fork_model.",
+      inputSchema: z.object({
+        query: z.string().max(200).optional().describe("Leave out to list the newest models."),
+        page: z.number().int().min(0).max(100).optional(),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async ({ query, page }) => {
+      const { models, hasMore } = await searchGallery(query ?? "", page ?? 0);
+      return {
+        content: [
+          json({
+            models: models.map(({ slug, title, description, author, version, forks }) => ({
+              shareUrl: shareUrl(slug),
+              title,
+              description,
+              author,
+              version,
+              forks,
+            })),
+            hasMore,
+          }),
+        ],
+      };
     },
   );
 
@@ -210,15 +266,15 @@ export function createFormScriptServer(actor: Actor) {
       description:
         "Returns a file's source with line numbers, the model's file list, and the Customizer parameters of the entry file.",
       inputSchema: z.object({
-        model_id: modelId,
+        model_id: anyModel,
         path: z.string().optional().describe("Defaults to the entry file."),
       }),
       annotations: { readOnlyHint: true },
     },
     async ({ model_id, path }) => {
-      const model = await findModel(model_id);
-      if (!model) return fail(NOT_FOUND);
-      const files = await readFiles(env.DB, model_id);
+      const model = await findVisible(model_id);
+      if (!model) return fail(NOT_VISIBLE);
+      const files = await readFiles(env.DB, model.id);
       const file = path ?? model.entryFile;
       const source = files[file];
       if (source === undefined)
@@ -226,7 +282,9 @@ export function createFormScriptServer(actor: Actor) {
       return {
         content: [
           json({
+            id: model.id,
             title: model.title,
+            ...(model.userId === actor.userId ? {} : { readOnly: true }),
             version: model.headVersion,
             entryFile: model.entryFile,
             files: Object.keys(files),
@@ -337,16 +395,17 @@ export function createFormScriptServer(actor: Actor) {
       description:
         "Compiles the current version and returns PNG pictures from the requested angles.",
       inputSchema: z.object({
-        model_id: modelId,
+        model_id: anyModel,
         views: z.array(z.enum(VIEW_NAMES)).min(1).max(4).optional().describe("Defaults to iso."),
         size: z.number().int().min(MIN_IMAGE_SIZE).max(MAX_IMAGE_SIZE).optional(),
       }),
       annotations: { readOnlyHint: true },
     },
     async ({ model_id, views, size }) => {
-      if (!(await findModel(model_id))) return fail(NOT_FOUND);
+      const model = await findVisible(model_id);
+      if (!model) return fail(NOT_VISIBLE);
       const wanted: Array<ViewName> = views ?? ["iso"];
-      const compiled = await workspace(model_id).compileHead(model_id, actor.userId, {
+      const compiled = await workspace(model.id).compileHead(model.id, actor.userId, {
         views: [...new Set(wanted)],
         imageSize: size ?? DEFAULT_RENDER_SIZE,
         wait: true,
@@ -364,13 +423,13 @@ export function createFormScriptServer(actor: Actor) {
       title: "Inspect geometry",
       description:
         "Compiles the current version and returns its bounding box, volume, triangle count, manifold check and parameters, without pictures.",
-      inputSchema: z.object({ model_id: modelId }),
+      inputSchema: z.object({ model_id: anyModel }),
       annotations: { readOnlyHint: true },
     },
     async ({ model_id }) => {
-      const model = await findModel(model_id);
-      if (!model) return fail(NOT_FOUND);
-      const compiled = await workspace(model_id).compileHead(model_id, actor.userId, {
+      const model = await findVisible(model_id);
+      if (!model) return fail(NOT_VISIBLE);
+      const compiled = await workspace(model.id).compileHead(model.id, actor.userId, {
         views: [],
         imageSize: EDIT_PREVIEW_SIZE,
         wait: true,
@@ -471,12 +530,12 @@ export function createFormScriptServer(actor: Actor) {
       title: "Export STL",
       description:
         "Compiles the current version and returns a download link for a binary STL, valid for an hour.",
-      inputSchema: z.object({ model_id: modelId }),
+      inputSchema: z.object({ model_id: anyModel }),
     },
     async ({ model_id }) => {
-      const model = await findModel(model_id);
-      if (!model) return fail(NOT_FOUND);
-      const compiled = await workspace(model_id).compileHead(model_id, actor.userId, {
+      const model = await findVisible(model_id);
+      if (!model) return fail(NOT_VISIBLE);
+      const compiled = await workspace(model.id).compileHead(model.id, actor.userId, {
         views: [],
         imageSize: EDIT_PREVIEW_SIZE,
         wait: true,
