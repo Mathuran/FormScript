@@ -112,6 +112,14 @@ function Landing() {
 
       <footer className="bg-surface border-line flex flex-wrap items-center justify-between gap-4 border-t px-6 py-4">
         <p className="label">FormScript · Parametric CAD Studio</p>
+        <nav className="flex gap-4 text-sm">
+          <Link to="/docs" className="link">
+            Use with AI apps
+          </Link>
+          <Link to="/privacy" className="link">
+            Privacy
+          </Link>
+        </nav>
         {!signedIn && (
           <Link to="/signup" className="link">
             Create your account

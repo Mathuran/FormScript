@@ -21,6 +21,7 @@ import { MAX_TITLE_LENGTH } from "../models";
 import { findReadable, forkReadable, searchGallery, setVisibility, shareUrl } from "../sharing";
 import { createModel, revert, workspace } from "../workspace";
 import { getHead, getVersion, listVersions, readFiles } from "../workspace/versions";
+import { IDEMPOTENT_WRITE, PUBLISH, READ_ONLY, WRITE } from "./annotations";
 import { registerViewer } from "./viewer";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import type { KernelResult, ViewName } from "../../lib/kernel";
@@ -109,7 +110,19 @@ function describeWrite(result: WriteResult): CallToolResult {
 export function createFormScriptServer(actor: Actor) {
   const db = drizzle(env.DB);
   const server = new McpServer(
-    { name: "formscript", title: "FormScript", version: "1.0.0" },
+    {
+      name: "formscript",
+      title: "FormScript",
+      version: "1.0.0",
+      websiteUrl: new URL("/docs", env.BETTER_AUTH_URL).href,
+      icons: [
+        {
+          src: new URL("/icon-512.png", env.BETTER_AUTH_URL).href,
+          mimeType: "image/png",
+          sizes: ["512x512"],
+        },
+      ],
+    },
     { instructions: INSTRUCTIONS },
   );
 
@@ -146,7 +159,7 @@ export function createFormScriptServer(actor: Actor) {
       title: "List models",
       description: "Lists the user's models, most recently changed first.",
       inputSchema: z.object({}),
-      annotations: { readOnlyHint: true },
+      annotations: READ_ONLY,
     },
     async () => {
       const models = await db
@@ -172,6 +185,7 @@ export function createFormScriptServer(actor: Actor) {
       title: "Create a model",
       description:
         "Creates a model and compiles it. Pass `source` for a one-file model, or `files` and `entry` for several files. The language is OpenSCAD unless you pass build123d.",
+      annotations: WRITE,
       inputSchema: z.object({
         title: z.string().min(1).max(MAX_TITLE_LENGTH),
         language: z
@@ -228,6 +242,7 @@ export function createFormScriptServer(actor: Actor) {
       title: "Fork a model",
       description:
         "Copies a model, with all its files, into the user's account as a new private model that you can edit. Works on the user's models and on anyone's unlisted or public model.",
+      annotations: WRITE,
       inputSchema: z.object({ model_id: anyModel }),
     },
     async ({ model_id }) => {
@@ -242,6 +257,7 @@ export function createFormScriptServer(actor: Actor) {
       title: "Share a model",
       description:
         "Sets who can see one of the user's models: private (only the user), unlisted (anyone with the link) or public (also listed in the gallery). Returns the share link. Ask the user before making a model public.",
+      annotations: PUBLISH,
       inputSchema: z.object({ model_id: modelId, visibility: z.enum(VISIBILITIES) }),
     },
     async ({ model_id, visibility }) => {
@@ -261,7 +277,7 @@ export function createFormScriptServer(actor: Actor) {
         query: z.string().max(200).optional().describe("Leave out to list the newest models."),
         page: z.number().int().min(0).max(100).optional(),
       }),
-      annotations: { readOnlyHint: true },
+      annotations: READ_ONLY,
     },
     async ({ query, page }) => {
       const { models, hasMore } = await searchGallery(query ?? "", page ?? 0);
@@ -293,7 +309,7 @@ export function createFormScriptServer(actor: Actor) {
         model_id: anyModel,
         path: z.string().optional().describe("Defaults to the entry file."),
       }),
-      annotations: { readOnlyHint: true },
+      annotations: READ_ONLY,
     },
     async ({ model_id, path }) => {
       const model = await findVisible(model_id);
@@ -327,6 +343,7 @@ export function createFormScriptServer(actor: Actor) {
       title: "Edit a file",
       description:
         "Changes one file and saves a new version, then compiles it and returns errors, stats and an iso preview. Pass `old_string` and `new_string` to replace text that occurs exactly once, `content` to write the whole file (or create it), or `delete: true` to remove it.",
+      annotations: WRITE,
       inputSchema: z.object({
         model_id: modelId,
         path: z.string().describe("Such as main.scad or lib/gear.scad."),
@@ -384,6 +401,7 @@ export function createFormScriptServer(actor: Actor) {
       title: "Set parameters",
       description:
         'Changes Customizer values in the entry file, such as {"width": 60}, without touching other code. Saves a new version and compiles it.',
+      annotations: IDEMPOTENT_WRITE,
       inputSchema: z.object({
         model_id: modelId,
         values: z.record(z.string(), z.number()),
@@ -426,7 +444,7 @@ export function createFormScriptServer(actor: Actor) {
         views: z.array(z.enum(VIEW_NAMES)).min(1).max(4).optional().describe("Defaults to iso."),
         size: z.number().int().min(MIN_IMAGE_SIZE).max(MAX_IMAGE_SIZE).optional(),
       }),
-      annotations: { readOnlyHint: true },
+      annotations: READ_ONLY,
     },
     async ({ model_id, views, size }) => {
       const model = await findVisible(model_id);
@@ -451,7 +469,7 @@ export function createFormScriptServer(actor: Actor) {
       description:
         "Compiles the current version and returns its bounding box, volume, triangle count, manifold check and parameters, without pictures.",
       inputSchema: z.object({ model_id: anyModel }),
-      annotations: { readOnlyHint: true },
+      annotations: READ_ONLY,
     },
     async ({ model_id }) => {
       const model = await findVisible(model_id);
@@ -485,7 +503,7 @@ export function createFormScriptServer(actor: Actor) {
         model_id: modelId,
         limit: z.number().int().min(1).max(100).optional(),
       }),
-      annotations: { readOnlyHint: true },
+      annotations: READ_ONLY,
     },
     async ({ model_id, limit }) => {
       if (!(await findModel(model_id))) return fail(NOT_FOUND);
@@ -517,7 +535,7 @@ export function createFormScriptServer(actor: Actor) {
         from: z.number().int().min(1),
         to: z.number().int().min(1).optional(),
       }),
-      annotations: { readOnlyHint: true },
+      annotations: READ_ONLY,
     },
     async ({ model_id, from, to }) => {
       if (!(await findModel(model_id))) return fail(NOT_FOUND);
@@ -541,6 +559,7 @@ export function createFormScriptServer(actor: Actor) {
       title: "Restore a version",
       description:
         "Makes an older version current again by saving its files as a new version, so nothing is lost.",
+      annotations: WRITE,
       inputSchema: z.object({ model_id: modelId, version: z.number().int().min(1) }),
     },
     async ({ model_id, version }) => {
@@ -561,6 +580,7 @@ export function createFormScriptServer(actor: Actor) {
       title: "Export a file",
       description:
         "Compiles the current version and returns a download link, valid for an hour: a binary STL, or a STEP file for build123d models.",
+      annotations: READ_ONLY,
       inputSchema: z.object({
         model_id: anyModel,
         format: z

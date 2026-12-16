@@ -7,6 +7,7 @@ interface __BaseEnv_Env {
 	BETTER_AUTH_SECRET: string;
 	BETTER_AUTH_URL: string;
 	OPENROUTER_API_KEY: string;
+	SUPPORT_EMAIL: string;
 	KERNEL: DurableObjectNamespace<import("./src/server").CadKernel>;
 	WORKSPACE: DurableObjectNamespace<import("./src/server").ModelWorkspace>;
 }
@@ -22,7 +23,7 @@ type StringifyValues<EnvType extends Record<string, unknown>> = {
 	[Binding in keyof EnvType]: EnvType[Binding] extends string ? EnvType[Binding] : string;
 };
 declare namespace NodeJS {
-	interface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, "BETTER_AUTH_SECRET" | "BETTER_AUTH_URL" | "OPENROUTER_API_KEY">> {}
+	interface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, "BETTER_AUTH_SECRET" | "BETTER_AUTH_URL" | "OPENROUTER_API_KEY" | "SUPPORT_EMAIL">> {}
 }
 declare module "*.txt" {
 	const value: string;

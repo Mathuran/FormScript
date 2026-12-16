@@ -1,7 +1,8 @@
-import { Link, createFileRoute, useHydrated, useRouter } from "@tanstack/react-router";
+import { Link, createFileRoute, useHydrated, useNavigate, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { AppHeader } from "../../components/AppHeader";
 import { useErrorToast } from "../../components/toast";
+import { authClient } from "../../lib/auth-client";
 import { createApiKey, getConnectedAgents, revokeAgent } from "../../server/account";
 import type { FormEvent } from "react";
 
@@ -26,6 +27,25 @@ function Settings() {
   const [busy, setBusy] = useState<string | null>(null);
   const [newKey, setNewKey] = useState<{ name: string; key: string } | null>(null);
   const [name, setName] = useState("");
+  const [password, setPassword] = useState("");
+  const navigate = useNavigate();
+
+  async function deleteAccount(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy("delete");
+    try {
+      const { error } = await authClient.deleteUser({ password });
+      if (error) {
+        showError(error.message ?? "Could not delete the account. Check the password.");
+        return;
+      }
+      await navigate({ to: "/" });
+    } catch {
+      showError("Could not reach the server. Please try again.");
+    } finally {
+      setBusy(null);
+    }
+  }
 
   async function makeKey(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -153,6 +173,33 @@ function Settings() {
             />
             <button type="submit" className="btn btn-primary" disabled={!hydrated || busy !== null}>
               {busy === "create" ? "Making..." : "Make key"}
+            </button>
+          </form>
+        </section>
+
+        <section aria-labelledby="delete-heading" className="space-y-4">
+          <div className="space-y-1">
+            <h2 id="delete-heading" className="text-xl font-semibold tracking-tight">
+              Delete account
+            </h2>
+            <p className="text-muted text-sm">
+              Deletes your account, every model and version, your API keys and connected agents,
+              right away. Share links stop working. This cannot be undone.
+            </p>
+          </div>
+          <form onSubmit={(event) => void deleteAccount(event)} className="flex gap-2">
+            <input
+              type="password"
+              aria-label="Password"
+              placeholder="Your password"
+              autoComplete="current-password"
+              required
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              className="field flex-1"
+            />
+            <button type="submit" className="btn" disabled={!hydrated || busy !== null}>
+              {busy === "delete" ? "Deleting..." : "Delete my account"}
             </button>
           </form>
         </section>

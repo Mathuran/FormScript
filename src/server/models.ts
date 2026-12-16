@@ -8,7 +8,7 @@ import { LANGUAGE_INFO, MAX_FILE_LENGTH, isKernelLanguage } from "../lib/kernel"
 import { getSession } from "../lib/session";
 import { isVisibility } from "../lib/sharing";
 import { storeExport } from "./exports";
-import { forkReadable, forkedFrom, setVisibility, shareUrl } from "./sharing";
+import { forkReadable, forkedFrom, setVisibility, shareUrl, thumbnailKey } from "./sharing";
 import { createModel, revert, workspace } from "./workspace";
 import { getHead, listVersions } from "./workspace/versions";
 import type { Actor } from "./workspace";
@@ -220,7 +220,9 @@ export const deleteModel = createServerFn({ method: "POST" })
       .delete(cadModels)
       .where(owned(modelId, userId))
       .returning({ id: cadModels.id });
-    return rows.length > 0 ? { ok: true } : NOT_FOUND;
+    if (rows.length === 0) return NOT_FOUND;
+    await env.EXPORTS.delete(thumbnailKey(modelId));
+    return { ok: true };
   });
 
 /** The newest versions of one of the user's models, newest first. */

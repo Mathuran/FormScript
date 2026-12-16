@@ -11,6 +11,7 @@ import { storeExport } from "../exports";
 import { compileOnServer } from "../kernel";
 import { workspace } from "../workspace";
 import { readFiles } from "../workspace/versions";
+import { READ_ONLY } from "./annotations";
 import { VIEWER_HTML } from "./viewer.gen";
 import type { KernelResult } from "../../lib/kernel";
 import type { ViewerModel } from "../../lib/viewer";
@@ -98,7 +99,7 @@ export function registerViewer(
             "One of the user's model ids, or a share link to anyone's unlisted or public model.",
           ),
       }),
-      annotations: { readOnlyHint: true },
+      annotations: READ_ONLY,
       _meta: { ui: { resourceUri: VIEWER_URI } },
     },
     async ({ model_id }) => {
@@ -144,7 +145,7 @@ export function registerViewer(
         model_id: z.string(),
         values: z.record(z.string(), z.number()),
       }),
-      annotations: { readOnlyHint: true },
+      annotations: READ_ONLY,
       // Only the view calls this; the agent uses set_params to save values.
       _meta: { ui: { resourceUri: VIEWER_URI, visibility: ["app"] } },
     },
