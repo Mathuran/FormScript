@@ -154,6 +154,19 @@ Every edit makes a version labelled with the client's name ("Claude via MCP"), c
 user's kernel and returns diagnostics with line numbers, stats and a preview, so agents rarely need
 a separate render. The Studio sees the edits live. STL exports are kept in R2 (`EXPORTS`).
 
+### 3D viewer in the chat (MCP App)
+
+`show_model` carries an [MCP App](https://modelcontextprotocol.io/docs/extensions/apps): hosts
+such as Claude, ChatGPT and VS Code render `ui://formscript/viewer.html` inline, with the Studio's
+Three.js viewport and sliders. Moving a slider calls `preview_params` (visible to the view only),
+which compiles the values without saving and returns a signed mesh link; the view tells the agent
+what the user is trying through `updateModelContext`, and the owner can save the values as a new
+version. Its CSP allows network requests to this server only.
+
+The view lives in [src/mcp-app](src/mcp-app) and is built into one inline HTML file, embedded in the
+Worker as `src/server/mcp/viewer.gen.ts`. Run `pnpm build:viewer` after changing it or the
+components it uses.
+
 ### CLI, API keys and connected agents
 
 Coding agents work best with files, so `/api/v1` is a small HTTP API over the same workspace and

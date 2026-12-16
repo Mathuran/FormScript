@@ -21,6 +21,7 @@
     "env.d.ts",
     "worker-configuration.d.ts",
     "vite.config.ts",
+    "vite.viewer.config.ts",
     "drizzle.config.ts"
   ]
 }
