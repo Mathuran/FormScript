@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 const now = sql`(cast(unixepoch('subsecond') * 1000 as integer))`;
 
@@ -95,6 +95,20 @@ export const aiUsage = sqliteTable("ai_usage", {
   updatedAt: updatedAt(),
 });
 
+/** Each user's server compile spending per calendar month (UTC), counted in compute-budget.ts. */
+export const computeUsage = sqliteTable(
+  "compute_usage",
+  {
+    userId: userId(),
+    /** YYYY-MM, so the budget starts over each month without a reset job. */
+    month: text("month").notNull(),
+    /** Millionths of a US dollar. Includes amounts reserved for compiles still running. */
+    spentMicroUsd: integer("spentMicroUsd").notNull(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.month] })],
+);
+
 export const cadModels = sqliteTable(
   "cad_models",
   {
@@ -104,6 +118,11 @@ export const cadModels = sqliteTable(
     description: text("description").notNull().default(""),
     scadCode: text("scadCode").notNull(),
     promptHistoryJson: text("promptHistoryJson").notNull().default("[]"),
+    /** The last server compile of the saved code: "passed" or "failed". Null until checked. */
+    checkStatus: text("checkStatus", { enum: ["passed", "failed"] }),
+    /** Stats or diagnostics from that compile, as JSON. */
+    checkJson: text("checkJson"),
+    checkedAt: integer("checkedAt", { mode: "timestamp_ms" }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

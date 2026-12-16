@@ -1,10 +1,11 @@
 import { redirect } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
 import { env } from "cloudflare:workers";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { cadModels } from "../db/schema";
 import { getSession } from "../lib/session";
+import { readRecordedCheck } from "./model-check";
 
 export const MAX_TITLE_LENGTH = 100;
 const MAX_CODE_LENGTH = 200_000;
@@ -91,8 +92,14 @@ export const getModel = createServerFn({ method: "GET" })
       .where(owned(modelId, userId))
       .limit(1);
     if (!model) return null;
-    const { id, title, scadCode, promptHistoryJson } = model;
-    return { id, title, scadCode, promptHistory: parsePromptHistory(promptHistoryJson) };
+    const { id, title, scadCode, promptHistoryJson, checkStatus, checkJson } = model;
+    return {
+      id,
+      title,
+      scadCode,
+      promptHistory: parsePromptHistory(promptHistoryJson),
+      check: readRecordedCheck(checkStatus, checkJson),
+    };
   });
 
 export const saveModel = createServerFn({ method: "POST" })
@@ -110,9 +117,17 @@ export const saveModel = createServerFn({ method: "POST" })
       await db.insert(cadModels).values({ id: newId, userId, ...values });
       return { ok: true, id: newId };
     }
+    // A server check describes the code it compiled, so new code drops it.
+    const keepIfSameCode = <T>(column: T) =>
+      sql`case when ${cadModels.scadCode} = ${scadCode} then ${column} else null end`;
     const rows = await db
       .update(cadModels)
-      .set(values)
+      .set({
+        ...values,
+        checkStatus: keepIfSameCode(cadModels.checkStatus),
+        checkJson: keepIfSameCode(cadModels.checkJson),
+        checkedAt: keepIfSameCode(cadModels.checkedAt),
+      })
       .where(owned(id, userId))
       .returning({ id: cadModels.id });
     return rows.length > 0 ? { ok: true, id } : NOT_FOUND;

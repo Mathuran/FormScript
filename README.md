@@ -82,6 +82,32 @@ compiler not loading, are not retried.
 Spending is capped at $20 per user in total. Each request reserves its worst-case cost in a single
 SQL statement, then settles to the real cost, so parallel requests cannot pass the cap together.
 
+### Server compiles in a container
+
+Agents have no browser, so models also compile on the server. Each user gets one `CadKernel`
+Durable Object ([cad-kernel.ts](src/server/kernel/cad-kernel.ts)) that owns a Cloudflare Container
+running native OpenSCAD ([Dockerfile](containers/openscad/Dockerfile)). A compile takes a set of
+`.scad` files and an entry file, and returns a binary STL, geometry stats (bounding box, volume,
+triangle count, manifold check), errors and warnings with file and line numbers, and optional PNG
+views. The contract lives in [kernel.ts](src/lib/kernel.ts), so other modeling languages can be added
+behind it.
+
+The browser's WASM build is unchanged and still gives the instant preview. When a model is saved,
+the Studio also compiles it on the server and shows the result next to "Saved".
+
+| Limit                  | Value                                                 |
+| ---------------------- | ----------------------------------------------------- |
+| Container              | `standard-1` (1/2 vCPU, 4 GiB), no network access     |
+| Sleep                  | After 2 idle minutes                                  |
+| Compile timeout        | 60 seconds, renders included                          |
+| Concurrent compiles    | 1 per model, 2 per user                               |
+| Compile rate           | 120 per user per hour                                 |
+| Monthly compute budget | $1 per user, reserved then settled like the AI budget |
+| Source size            | 20 files of up to 60,000 characters                   |
+
+Compiles run as an unprivileged user inside the container, in a fresh directory that is deleted
+afterwards.
+
 ### Interface
 
 A blueprint-and-chalk design system with a high-contrast mode. See
@@ -95,8 +121,8 @@ None of these is built yet.
 ### An MCP endpoint at `/api/mcp`
 
 Expose the workstation core to Claude Desktop, with tools to list, read, create and update models and
-their parameters. It needs its own token authentication (browser cookies do not apply), the same
-per-user scoping and spend cap, and a decision on compiling: today it happens only in the browser.
+their parameters. It needs its own token authentication (browser cookies do not apply) and the same
+per-user scoping and spend cap. Server compiles, above, are the first step.
 
 ### Visual validation
 
@@ -138,6 +164,10 @@ Create the local database:
 pnpm db:migrate:local
 ```
 
+Local development builds and runs the OpenSCAD container, so Docker must be running. If you
+do not need server compiles, set `"dev": { "enable_containers": false }` in `wrangler.jsonc`; saving
+then reports the server check as skipped.
+
 Start the app at <http://localhost:5173>:
 
 ```bash
@@ -165,6 +195,7 @@ Use `pnpm run deploy`, not `pnpm deploy`, which is a different built-in pnpm com
 
 To deploy your own copy, create a D1 database, put its id in `wrangler.jsonc`, set the three
 variables with `wrangler secret put` (using your deployed URL), run the remote migrations, then
-deploy.
+deploy. Server compiles need the Workers Paid plan, which includes Containers, and Docker on the
+machine that deploys, to build the image.
 
 The bundled OpenSCAD build is GPL-licensed software. Check the licence terms before distributing it.

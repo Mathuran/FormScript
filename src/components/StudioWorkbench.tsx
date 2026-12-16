@@ -4,15 +4,18 @@ import { useAiCad } from "../hooks/useAiCad";
 import { useOpenScadCompiler } from "../hooks/useOpenScadCompiler";
 import { parseScadParameters, updateScadParameter } from "../lib/scad-params";
 import { MAX_SELECTIONS } from "../lib/selection";
+import { checkModel } from "../server/model-check";
 import { MAX_TITLE_LENGTH, copyTitle, forkModel, saveModel } from "../server/models";
 import { AppHeader, headerButtonClass } from "./AppHeader";
 import { DiscardDialog } from "./DiscardDialog";
 import { ParameterSliders } from "./ParameterSliders";
 import { PromptBar } from "./PromptBar";
+import { ServerCheckAlert, ServerCheckStatus } from "./ServerCheck";
 import { useErrorToast } from "./toast";
 import { Viewport3D } from "./Viewport3D";
 import type { ModelSelection } from "../lib/selection";
 import type { GeneratedModel } from "../server/ai-cad";
+import type { ModelCheck } from "../server/model-check";
 import type { NewSelection } from "./Viewport3D";
 
 const SLIDER_DEBOUNCE_MS = 150;
@@ -25,7 +28,12 @@ export interface WorkbenchModel {
   title: string;
   scadCode: string;
   promptHistory: Array<string>;
+  /** The last server compile of the saved code, if there is one. */
+  check?: ModelCheck | null;
 }
+
+/** "checking" while a server compile of the saved code runs. */
+export type ServerCheckState = ModelCheck | { status: "checking" } | null;
 
 export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
   const { id, scadCode: initialCode } = model;
@@ -50,6 +58,7 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
   const showError = useErrorToast();
   const hydrated = useHydrated();
   const [pending, setPending] = useState<"save" | "fork" | null>(null);
+  const [serverCheck, setServerCheck] = useState<ServerCheckState>(model.check ?? null);
 
   // What would be lost by leaving. An untouched new model or template is not worth a warning.
   const hasUnsavedChanges =
@@ -78,12 +87,30 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
         data: { ...(id === undefined ? {} : { id }), ...snapshot },
       });
       if (!result.ok) showError(result.error);
-      else if (id === undefined) await openModel(result.id, true);
-      else setSaved({ id, ...snapshot });
+      else if (id === undefined) {
+        // Recorded with the model, so the page it opens next shows the outcome.
+        await checkModel({ data: result.id }).catch(() => null);
+        await openModel(result.id, true);
+      } else {
+        setSaved({ id, ...snapshot });
+        if (snapshot.scadCode !== saved.scadCode || serverCheck === null) {
+          await runServerCheck(id);
+        }
+      }
     } catch {
       showError("Could not save your model. Please try again.");
     } finally {
       setPending(null);
+    }
+  }
+
+  /** Compiles the saved code on the server, so its result does not rest on this browser alone. */
+  async function runServerCheck(modelId: string) {
+    setServerCheck({ status: "checking" });
+    try {
+      setServerCheck(await checkModel({ data: modelId }));
+    } catch {
+      setServerCheck({ status: "skipped", message: "Could not reach the server check." });
     }
   }
 
@@ -176,6 +203,7 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
             <p role="status" className="label">
               {isDirty ? "Unsaved changes" : "Saved"}
             </p>
+            {!isDirty && <ServerCheckStatus check={serverCheck} />}
             <button
               type="button"
               onClick={() => void save()}
@@ -252,6 +280,7 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
             <h2 className="label">Parameters</h2>
           </summary>
           <div className="accordion-body">
+            {!isDirty && <ServerCheckAlert check={serverCheck} />}
             {failure && !isBusy && (
               <p role="alert" className="alert mb-4">
                 {failure.sourceAtFault ? (

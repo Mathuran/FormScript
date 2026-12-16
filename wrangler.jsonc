@@ -3,7 +3,8 @@
   "name": "formscript",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
-  "main": "@tanstack/react-start/server-entry",
+  // Wraps TanStack Start's handler and exports the Durable Objects.
+  "main": "./src/server.ts",
   "observability": {
     "enabled": true,
   },
@@ -15,6 +16,22 @@
       "migrations_dir": "drizzle",
     },
   ],
+  // One CadKernel per user, each owning that user's OpenSCAD container.
+  "durable_objects": {
+    "bindings": [{ "name": "KERNEL", "class_name": "CadKernel" }],
+  },
+  "containers": [
+    {
+      "class_name": "CadKernel",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "kernel": { "dockerfile": "./containers/openscad/Dockerfile" },
+      },
+    },
+  ],
+  "exports": {
+    "CadKernel": { "type": "durable-object", "storage": "sqlite" },
+  },
   "secrets": {
     "required": ["BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "OPENROUTER_API_KEY"],
   },
