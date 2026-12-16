@@ -168,6 +168,11 @@ The view lives in [src/mcp-app](src/mcp-app) and is built into one inline HTML f
 Worker as `src/server/mcp/viewer.gen.ts`. Run `pnpm build:viewer` after changing it or the
 components it uses.
 
+On phones the viewer follows the host: inline it is a fixed-height card whose 3D view ignores touches
+until tapped ("Tap to turn"), so the chat still scrolls past it, and its sliders fold away when there
+are more than four. "Expand" asks the host for fullscreen, where the view fills the screen inside the
+host's safe-area insets with the sliders below it. The Studio's viewport is unchanged.
+
 ### CLI, API keys and connected agents
 
 Coding agents work best with files, so `/api/v1` is a small HTTP API over the same workspace and

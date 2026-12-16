@@ -231,6 +231,14 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement, markers: SV
 
   return {
     /**
+     * Turning on or off. Off, touches pass through to the page, so a phone can scroll past the
+     * view, as in a chat.
+     */
+    setTurning(enabled: boolean) {
+      controls.enabled = enabled;
+      canvas.style.touchAction = enabled ? "none" : "pan-y pinch-zoom";
+    },
+    /**
      * Replaces the model and returns its triangle count. Throws if the STL cannot be parsed,
      * leaving the viewport empty.
      */
@@ -354,13 +362,24 @@ interface Viewport3DProps {
     /** Why nothing can be selected right now, or null if it can. */
     blockedReason: string | null;
   };
+  /**
+   * On touch screens, ignore touches until the user taps the view, so the page around it still
+   * scrolls. For views inside a scrolling page, such as a chat.
+   */
+  tapToTurn?: boolean;
 }
 
 const NO_SELECTIONS: ReadonlyArray<ModelSelection> = [];
 const LASSO_HINT = "Draw around the part you mean";
 
 /** Fills its parent, which must have a height. */
-export function Viewport3D({ stlBuffer, compileMs, isCompiling, selecting }: Viewport3DProps) {
+export function Viewport3D({
+  stlBuffer,
+  compileMs,
+  isCompiling,
+  selecting,
+  tapToTurn = false,
+}: Viewport3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const axesRef = useRef<SVGSVGElement>(null);
   const markersRef = useRef<SVGSVGElement>(null);
@@ -374,6 +393,8 @@ export function Viewport3D({ stlBuffer, compileMs, isCompiling, selecting }: Vie
   /** What to tell the user while they draw an outline, or null when they are not drawing one. */
   const [lassoHint, setLassoHint] = useState<string | null>(null);
   const isDrawing = lassoHint !== null && selecting?.blockedReason === null;
+  /** Locked while a touch-screen user scrolls past a `tapToTurn` view. */
+  const [locked, setLocked] = useState(false);
 
   // The effects below run in order, so the viewport exists before the model and mode are applied.
   useEffect(() => {
@@ -407,6 +428,20 @@ export function Viewport3D({ stlBuffer, compileMs, isCompiling, selecting }: Vie
   useEffect(() => {
     viewportRef.current?.setSelections(selections);
   }, [selections]);
+
+  // Touch screens only: a mouse or trackpad never scrolls the page by dragging.
+  useEffect(() => {
+    if (!tapToTurn) return;
+    const coarse = window.matchMedia("(pointer: coarse)");
+    const update = () => setLocked(coarse.matches);
+    update();
+    coarse.addEventListener("change", update);
+    return () => coarse.removeEventListener("change", update);
+  }, [tapToTurn]);
+
+  useEffect(() => {
+    viewportRef.current?.setTurning(!locked);
+  }, [locked]);
 
   // Outlines select solid faces, so show them solid while one is being drawn.
   useEffect(() => {
@@ -483,6 +518,16 @@ export function Viewport3D({ stlBuffer, compileMs, isCompiling, selecting }: Vie
           ))}
         </svg>
         {isDrawing && <LassoLayer onComplete={finishLasso} />}
+        {locked && stlBuffer && (
+          <button
+            type="button"
+            className="viewport-unlock"
+            onClick={() => setLocked(false)}
+            aria-label="Turn the model: tap, then drag to turn and pinch to zoom"
+          >
+            <span>Tap to turn</span>
+          </button>
+        )}
         {selecting && (
           <div className="viewport-tools">
             <Tooltip
