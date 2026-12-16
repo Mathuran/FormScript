@@ -74,6 +74,19 @@
     }
   }
 
+  /* News of a version saved elsewhere. Floats over the viewport so the grid keeps its shape. */
+  .studio-notice {
+    position: fixed;
+    top: 8.5rem;
+    left: 50%;
+    z-index: var(--bp-z-tooltip);
+    max-width: min(40rem, calc(100vw - 2rem));
+    transform: translateX(-50%);
+    border: var(--bp-border);
+    border-radius: var(--bp-radius);
+    background: var(--bp-surface);
+  }
+
   /* Minor and major drafting gridlines. Sits behind geometry, never over it. */
   .drafting-grid {
     background-color: var(--bp-canvas);

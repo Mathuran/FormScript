@@ -29,6 +29,20 @@
       "when": 1797389993230,
       "tag": "20261216025953_add_server_compile",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797390628260,
+      "tag": "20261216031028_drop_model_check",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1797390629128,
+      "tag": "20261216031029_add_workspace_versions",
+      "breakpoints": true
     }
   ]
 }

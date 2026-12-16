@@ -118,13 +118,58 @@ export const cadModels = sqliteTable(
     description: text("description").notNull().default(""),
     scadCode: text("scadCode").notNull(),
     promptHistoryJson: text("promptHistoryJson").notNull().default("[]"),
-    /** The last server compile of the saved code: "passed" or "failed". Null until checked. */
-    checkStatus: text("checkStatus", { enum: ["passed", "failed"] }),
-    /** Stats or diagnostics from that compile, as JSON. */
-    checkJson: text("checkJson"),
-    checkedAt: integer("checkedAt", { mode: "timestamp_ms" }),
+    /** The modeling language of every file in the model. */
+    language: text("language", { enum: ["openscad"] })
+      .notNull()
+      .default("openscad"),
+    /** The file that compiles to the model. Its source is mirrored in `scadCode`. */
+    entryFile: text("entryFile").notNull().default("main.scad"),
+    /** The newest version's number, 0 before the first. */
+    headVersion: integer("headVersion").notNull().default(0),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (table) => [index("cad_models_userId_idx").on(table.userId)],
+);
+
+const modelId = () =>
+  text("modelId")
+    .notNull()
+    .references(() => cadModels.id, { onDelete: "cascade" });
+
+/** The current source of each file in a model. Written only by the model's ModelWorkspace. */
+export const modelFiles = sqliteTable(
+  "model_files",
+  {
+    modelId: modelId(),
+    /** Relative, such as `main.scad` or `lib/gears.scad`. */
+    path: text("path").notNull(),
+    content: text("content").notNull(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [primaryKey({ columns: [table.modelId, table.path] })],
+);
+
+/** One row per change to a model's files, with every file as it stood after the change. */
+export const modelVersions = sqliteTable(
+  "model_versions",
+  {
+    modelId: modelId(),
+    /** 1, 2, 3... within the model. */
+    number: integer("number").notNull(),
+    /** A JSON object of path to source: the whole model at this version. */
+    filesJson: text("filesJson").notNull(),
+    entryFile: text("entryFile").notNull(),
+    message: text("message").notNull().default(""),
+    /** Who made the change: the owner in the Studio, or an agent acting for them. */
+    authorKind: text("authorKind", { enum: ["person", "agent"] }).notNull(),
+    /** Such as "Studio", "Claude via MCP" or "CLI key: laptop". */
+    authorLabel: text("authorLabel").notNull(),
+    /** The server compile of this version: "passed" or "failed". Null until it has run. */
+    checkStatus: text("checkStatus", { enum: ["passed", "failed"] }),
+    /** Stats or diagnostics from that compile, as JSON. */
+    checkJson: text("checkJson"),
+    createdAt: createdAt(),
+  },
+  (table) => [primaryKey({ columns: [table.modelId, table.number] })],
 );

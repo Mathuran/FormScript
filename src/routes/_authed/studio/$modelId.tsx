@@ -1,12 +1,15 @@
 import { Link, createFileRoute, notFound } from "@tanstack/react-router";
 import { StudioWorkbench } from "../../../components/StudioWorkbench";
-import { getModel } from "../../../server/models";
+import { getModel, getModelHistory } from "../../../server/models";
 
 export const Route = createFileRoute("/_authed/studio/$modelId")({
   loader: async ({ params }) => {
-    const model = await getModel({ data: params.modelId });
+    const [model, history] = await Promise.all([
+      getModel({ data: params.modelId }),
+      getModelHistory({ data: params.modelId }),
+    ]);
     if (!model) throw notFound();
-    return model;
+    return { ...model, history };
   },
   // A cached copy could be older than what was last saved, and saving it would undo that.
   gcTime: 0,

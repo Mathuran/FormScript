@@ -17,6 +17,7 @@ import { Route as AuthedDashboardRouteImport } from './routes/_authed/dashboard'
 import { Route as AuthedStudioModelIdRouteImport } from './routes/_authed/studio/$modelId'
 import { Route as AuthedStudioNewRouteImport } from './routes/_authed/studio/new'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
+import { Route as ApiModelsModelIdLiveRouteImport } from './routes/api/models/$modelId/live'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -57,6 +58,11 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   path: '/api/auth/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiModelsModelIdLiveRoute = ApiModelsModelIdLiveRouteImport.update({
+  id: '/api/models/$modelId/live',
+  path: '/api/models/$modelId/live',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -66,6 +72,7 @@ export interface FileRoutesByFullPath {
   '/studio/$modelId': typeof AuthedStudioModelIdRoute
   '/studio/new': typeof AuthedStudioNewRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/models/$modelId/live': typeof ApiModelsModelIdLiveRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -75,6 +82,7 @@ export interface FileRoutesByTo {
   '/studio/$modelId': typeof AuthedStudioModelIdRoute
   '/studio/new': typeof AuthedStudioNewRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/models/$modelId/live': typeof ApiModelsModelIdLiveRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -86,6 +94,7 @@ export interface FileRoutesById {
   '/_authed/studio/$modelId': typeof AuthedStudioModelIdRoute
   '/_authed/studio/new': typeof AuthedStudioNewRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/models/$modelId/live': typeof ApiModelsModelIdLiveRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -97,6 +106,7 @@ export interface FileRouteTypes {
     | '/studio/$modelId'
     | '/studio/new'
     | '/api/auth/$'
+    | '/api/models/$modelId/live'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -106,6 +116,7 @@ export interface FileRouteTypes {
     | '/studio/$modelId'
     | '/studio/new'
     | '/api/auth/$'
+    | '/api/models/$modelId/live'
   id:
     | '__root__'
     | '/'
@@ -116,6 +127,7 @@ export interface FileRouteTypes {
     | '/_authed/studio/$modelId'
     | '/_authed/studio/new'
     | '/api/auth/$'
+    | '/api/models/$modelId/live'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -124,6 +136,7 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   SignupRoute: typeof SignupRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiModelsModelIdLiveRoute: typeof ApiModelsModelIdLiveRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -184,6 +197,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAuthSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/models/$modelId/live': {
+      id: '/api/models/$modelId/live'
+      path: '/api/models/$modelId/live'
+      fullPath: '/api/models/$modelId/live'
+      preLoaderRoute: typeof ApiModelsModelIdLiveRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -208,6 +228,7 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   SignupRoute: SignupRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiModelsModelIdLiveRoute: ApiModelsModelIdLiveRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

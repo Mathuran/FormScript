@@ -1,0 +1,81 @@
+import { env, waitUntil } from "cloudflare:workers";
+import { drizzle } from "drizzle-orm/d1";
+import { cadModels, modelFiles, modelVersions } from "../../db/schema";
+import { checkFiles } from "../../lib/kernel";
+import { getVersion, readFiles } from "./versions";
+import type { Actor, CompileOptions, WriteRequest, WriteResult } from "./model-workspace";
+
+export type { Actor, CompileOptions, WriteRequest, WriteResult };
+
+/** The workspace that owns a model. Every change to a model's files goes through it. */
+export const workspace = (modelId: string) => env.WORKSPACE.getByName(modelId);
+
+export interface NewModel {
+  title: string;
+  description?: string;
+  files: Record<string, string>;
+  entry: string;
+  promptHistoryJson?: string;
+  /** Recorded on version 1. */
+  message: string;
+}
+
+/**
+ * Creates a model owned by `actor.userId` with its files and first version, then compiles it on
+ * the server after the response. Returns the new id, or why the files are not valid.
+ */
+export async function createModel(
+  actor: Actor,
+  model: NewModel,
+): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+  const problem = checkFiles(model.files, model.entry);
+  if (problem) return { ok: false, error: problem };
+
+  const id = crypto.randomUUID();
+  const db = drizzle(env.DB);
+  const fileRows = Object.entries(model.files).map(([path, content]) => ({
+    modelId: id,
+    path,
+    content,
+  }));
+  await db.batch([
+    db.insert(cadModels).values({
+      id,
+      userId: actor.userId,
+      title: model.title,
+      description: model.description ?? "",
+      scadCode: model.files[model.entry] ?? "",
+      promptHistoryJson: model.promptHistoryJson ?? "[]",
+      entryFile: model.entry,
+      headVersion: 1,
+    }),
+    db.insert(modelFiles).values(fileRows),
+    db.insert(modelVersions).values({
+      modelId: id,
+      number: 1,
+      filesJson: JSON.stringify(model.files),
+      entryFile: model.entry,
+      message: model.message,
+      authorKind: actor.kind,
+      authorLabel: actor.label,
+    }),
+  ]);
+  waitUntil(workspace(id).compileVersion(id, actor.userId, 1));
+  return { ok: true, id };
+}
+
+/** Writes an older version's files as a new version. The caller must have checked ownership. */
+export async function revert(modelId: string, actor: Actor, number: number) {
+  const target = await getVersion(env.DB, modelId, number);
+  if (!target) return { ok: false as const, error: `Version ${number} does not exist.` };
+  const current = await readFiles(env.DB, modelId);
+  const changes: Record<string, string | null> = { ...target.files };
+  for (const path of Object.keys(current)) {
+    if (!(path in target.files)) changes[path] = null;
+  }
+  return workspace(modelId).write(modelId, actor, {
+    changes,
+    entry: target.entryFile,
+    message: `Restored version ${number}`,
+  });
+}

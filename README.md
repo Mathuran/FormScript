@@ -108,6 +108,21 @@ the Studio also compiles it on the server and shows the result next to "Saved".
 Compiles run as an unprivileged user inside the container, in a fresh directory that is deleted
 afterwards.
 
+### Workspaces and versions
+
+A model is a set of files (`model_files`) with an entry file, and every change is a numbered version
+(`model_versions`) holding all the files, who made it ("Studio", or an agent such as "Claude via
+MCP"), a message, and the server check of that version.
+
+One `ModelWorkspace` Durable Object per model ([model-workspace.ts](src/server/workspace/model-workspace.ts))
+is the only writer. It applies changes in order in one D1 batch, compiles each new version on the
+owner's kernel, and sends every version and check over a WebSocket at
+`/api/models/<id>/live` to the Studio tabs that have the model open. A tab with no unsaved changes
+loads an agent's edit straight away; otherwise it offers to load it.
+
+The Studio's History panel lists versions and restores any of them as a new version, so nothing is
+lost. Titles and prompt history are not versioned.
+
 ### Interface
 
 A blueprint-and-chalk design system with a high-contrast mode. See
