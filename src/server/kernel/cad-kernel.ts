@@ -8,12 +8,20 @@ import {
   reserveCompute,
   settleCompute,
 } from "./compute-budget";
-import { parseConsole, readStats } from "./openscad-output";
-import type { KernelRequest, KernelResult, RenderedView, ViewName } from "../../lib/kernel";
+import { analyzeStl, parseConsole, readStats } from "./openscad-output";
+import { readPythonResult } from "./python-output";
+import type {
+  Diagnostic,
+  GeometryStats,
+  KernelRequest,
+  KernelResult,
+  RenderedView,
+  ViewName,
+} from "../../lib/kernel";
 
 /** The image name in wrangler.jsonc's `containers[].images`. */
 const IMAGE = "kernel";
-/** Compiles run as this user, created in containers/openscad/Dockerfile. Never as root. */
+/** Compiles run as this user, created in containers/kernel/Dockerfile. Never as root. */
 const KERNEL_USER = "10001:10001";
 const WORK_ROOT = "/work";
 
@@ -35,6 +43,19 @@ const refuse = (
 ) => ({ ok: false, reason, message }) satisfies KernelResult;
 
 class Timeout extends Error {}
+
+/** A model built into a mesh, before any pictures are rendered. */
+type Built =
+  | {
+      ok: true;
+      stl: ArrayBuffer;
+      step?: ArrayBuffer;
+      stats: GeometryStats;
+      diagnostics: Array<Diagnostic>;
+      echoes: Array<string>;
+      compileMs: number;
+    }
+  | Exclude<KernelResult, { ok: true }>;
 
 /**
  * One per user, named by user id, owning that user's kernel container. Running every compile for a
@@ -62,7 +83,7 @@ export class CadKernel extends DurableObject<Env> {
   async compile(userId: string, modelKey: string, request: KernelRequest): Promise<KernelResult> {
     const container = this.ctx.container;
     if (!container) return refuse("unavailable", "Server compiles are not set up here.");
-    const filesProblem = checkFiles(request.files, request.entry);
+    const filesProblem = checkFiles(request.files, request.entry, request.language);
     if (filesProblem)
       return {
         ok: false,
@@ -169,6 +190,61 @@ export class CadKernel extends DurableObject<Env> {
       await files.writeFile(`${job}/${path}`, source, asKernel);
     }
 
+    const built =
+      request.language === "build123d"
+        ? await this.#buildPython(container, files, job, request, signal)
+        : await this.#buildOpenScad(container, files, job, request, signal);
+    if (!built.ok) return built;
+    const { stl, stats, diagnostics, echoes, compileMs, step } = built;
+
+    const views: Array<RenderedView> = [];
+    if (request.views.length > 0) {
+      // Rendering the finished mesh is much faster than evaluating the source again.
+      await files.writeFile(`${job}/view.scad`, 'import("out.stl");\n', asKernel);
+      for (const view of request.views) {
+        const size = `${request.imageSize},${request.imageSize}`;
+        const render = await this.#exec(container, job, signal, [
+          "openscad",
+          "view.scad",
+          "-o",
+          `${view}.png`,
+          "--render",
+          "--autocenter",
+          "--viewall",
+          "--projection=o",
+          `--imgsize=${size}`,
+          `--camera=0,0,0,${CAMERA_ROTATION[view]},0`,
+          "--colorscheme=Tomorrow",
+        ]);
+        const png =
+          render.exitCode === 0
+            ? await readOptional(files, `${job}/${view}.png`, asKernel)
+            : undefined;
+        if (png) views.push({ view, png });
+      }
+    }
+
+    return {
+      ok: true,
+      stl,
+      ...(step ? { step } : {}),
+      stats,
+      diagnostics: diagnostics.filter((diagnostic) => diagnostic.severity === "warning"),
+      echoes,
+      views,
+      compileMs,
+    };
+  }
+
+  /** OpenSCAD with the Manifold backend, the same engine as the browser build. */
+  async #buildOpenScad(
+    container: Container,
+    files: Files,
+    job: string,
+    request: KernelRequest,
+    signal: AbortSignal,
+  ): Promise<Built> {
+    const asKernel = { user: KERNEL_USER, signal };
     const startedAt = Date.now();
     const run = await this.#exec(container, job, signal, [
       "openscad",
@@ -210,40 +286,73 @@ export class CadKernel extends DurableObject<Env> {
       return refuse("crashed", "The compiler returned no geometry summary.");
     }
 
-    const views: Array<RenderedView> = [];
-    if (request.views.length > 0) {
-      // Rendering the finished mesh is much faster than evaluating the source again.
-      await files.writeFile(`${job}/view.scad`, 'import("out.stl");\n', asKernel);
-      for (const view of request.views) {
-        const size = `${request.imageSize},${request.imageSize}`;
-        const render = await this.#exec(container, job, signal, [
-          "openscad",
-          "view.scad",
-          "-o",
-          `${view}.png`,
-          "--render",
-          "--autocenter",
-          "--viewall",
-          "--projection=o",
-          `--imgsize=${size}`,
-          `--camera=0,0,0,${CAMERA_ROTATION[view]},0`,
-          "--colorscheme=Tomorrow",
-        ]);
-        const png =
-          render.exitCode === 0
-            ? await readOptional(files, `${job}/${view}.png`, asKernel)
-            : undefined;
-        if (png) views.push({ view, png });
-      }
-    }
+    return { ok: true, stl, stats, diagnostics, echoes, compileMs };
+  }
 
+  /** build123d in Python: an exact B-rep solid, meshed to STL and also written as STEP. */
+  async #buildPython(
+    container: Container,
+    files: Files,
+    job: string,
+    request: KernelRequest,
+    signal: AbortSignal,
+  ): Promise<Built> {
+    const asKernel = { user: KERNEL_USER, signal };
+    const startedAt = Date.now();
+    const run = await this.#exec(container, job, signal, [
+      "/opt/build123d/bin/python",
+      "-I",
+      "-X",
+      "utf8",
+      "/opt/formscript/run_build123d.py",
+      request.entry,
+    ]);
+    const compileMs = Date.now() - startedAt;
+    const log = run.output.slice(-MAX_LOG_LENGTH);
+    if (run.exitCode >= 128) {
+      return refuse(
+        "crashed",
+        `Python was stopped (exit code ${run.exitCode}), most likely out of memory. Try a simpler model.`,
+      );
+    }
+    const report = await readOptional(files, `${job}/result.json`, asKernel);
+    const result = report ? readPythonResult(new TextDecoder().decode(report)) : null;
+    if (!result) {
+      return {
+        ok: false,
+        reason: "source",
+        diagnostics: [{ severity: "error", message: "The build stopped without a result." }],
+        log,
+        compileMs,
+      };
+    }
+    if (!result.ok) {
+      return { ok: false, reason: "source", diagnostics: result.diagnostics, log, compileMs };
+    }
+    const stl = await readOptional(files, `${job}/out.stl`, asKernel);
+    const step = await readOptional(files, `${job}/out.step`, asKernel);
+    if (!stl || stl.byteLength <= 84) {
+      return {
+        ok: false,
+        reason: "source",
+        diagnostics: [{ severity: "error", message: "The model produced no 3D geometry." }],
+        log,
+        compileMs,
+      };
+    }
+    const mesh = analyzeStl(stl);
     return {
       ok: true,
       stl,
-      stats,
-      diagnostics: diagnostics.filter((diagnostic) => diagnostic.severity === "warning"),
-      echoes,
-      views,
+      ...(step ? { step } : {}),
+      stats: {
+        boundingBox: result.bbox,
+        volume: Math.round(result.volume * 1000) / 1000,
+        triangles: mesh.triangles,
+        manifold: mesh.manifold,
+      },
+      diagnostics: [],
+      echoes: result.echoes,
       compileMs,
     };
   }

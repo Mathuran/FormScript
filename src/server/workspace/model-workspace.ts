@@ -100,7 +100,11 @@ export class ModelWorkspace extends DurableObject<Env> {
   async #commit(modelId: string, actor: Actor, request: WriteRequest) {
     const db = drizzle(this.env.DB);
     const [model] = await db
-      .select({ entryFile: cadModels.entryFile, headVersion: cadModels.headVersion })
+      .select({
+        entryFile: cadModels.entryFile,
+        headVersion: cadModels.headVersion,
+        language: cadModels.language,
+      })
       .from(cadModels)
       .where(and(eq(cadModels.id, modelId), eq(cadModels.userId, actor.userId)))
       .limit(1);
@@ -119,7 +123,7 @@ export class ModelWorkspace extends DurableObject<Env> {
       else files[path] = source;
     }
     const entry = request.entry ?? model.entryFile;
-    const problem = checkFiles(files, entry);
+    const problem = checkFiles(files, entry, model.language);
     if (problem) return { ok: false as const, error: problem };
 
     const removed = [...before.keys()].filter((path) => !(path in files));
@@ -186,6 +190,7 @@ export class ModelWorkspace extends DurableObject<Env> {
     const [model] = await drizzle(this.env.DB)
       .select({
         entryFile: cadModels.entryFile,
+        language: cadModels.language,
         visibility: cadModels.visibility,
         headVersion: cadModels.headVersion,
       })
@@ -198,7 +203,7 @@ export class ModelWorkspace extends DurableObject<Env> {
       number === model.headVersion &&
       !options.views.includes("iso");
     const result = await compileOnServer(userId, modelId, {
-      language: "openscad",
+      language: model?.language ?? "openscad",
       files,
       entry: model?.entryFile ?? "main.scad",
       views: thumbnail ? [...options.views, "iso"] : options.views,

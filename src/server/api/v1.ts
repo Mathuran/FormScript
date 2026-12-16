@@ -4,8 +4,15 @@ import { and, desc, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { cadModels, user } from "../../db/schema";
 import { API_KEY_PREFIX, createAuth } from "../../lib/auth";
-import { MAX_FILE_LENGTH, MAX_IMAGE_SIZE, MIN_IMAGE_SIZE, VIEW_NAMES } from "../../lib/kernel";
-import { parseScadParameters } from "../../lib/scad-params";
+import {
+  LANGUAGE_INFO,
+  MAX_FILE_LENGTH,
+  MAX_IMAGE_SIZE,
+  MIN_IMAGE_SIZE,
+  VIEW_NAMES,
+  isKernelLanguage,
+} from "../../lib/kernel";
+import { parseParameters } from "../../lib/parameters";
 import { findReadable, forkReadable } from "../sharing";
 import { createModel, workspace } from "../workspace";
 import { getHead, listVersions, readFiles } from "../workspace/versions";
@@ -166,6 +173,7 @@ const routes: Array<{ method: string; pattern: RegExp; run: Route }> = [
         .select({
           id: cadModels.id,
           title: cadModels.title,
+          language: cadModels.language,
           version: cadModels.headVersion,
           visibility: cadModels.visibility,
           updatedAt: cadModels.updatedAt,
@@ -186,11 +194,16 @@ const routes: Array<{ method: string; pattern: RegExp; run: Route }> = [
       if (!title || title.length > MAX_TITLE_LENGTH) {
         throw new ApiError(400, `title must be 1 to ${MAX_TITLE_LENGTH} characters.`);
       }
+      const language = input.language ?? "openscad";
+      if (!isKernelLanguage(language)) {
+        throw new ApiError(400, "language must be openscad or build123d.");
+      }
       const files = fileMap(input.files, false) as Record<string, string>;
-      const entry = typeof input.entry === "string" ? input.entry : "main.scad";
+      const entry =
+        typeof input.entry === "string" ? input.entry : LANGUAGE_INFO[language].defaultEntry;
       const created = await createModel(
         actor,
-        { title, files, entry, message: `Created with ${actor.label}` },
+        { title, language, files, entry, message: `Created with ${actor.label}` },
         { checkInBackground: false },
       );
       if (!created.ok) throw new ApiError(400, created.error);
@@ -215,11 +228,12 @@ const routes: Array<{ method: string; pattern: RegExp; run: Route }> = [
       return Response.json({
         id: model.id,
         title: model.title,
+        language: model.language,
         readOnly: !isOwner,
         visibility: isOwner ? model.visibility : undefined,
         version: head?.summary.number ?? model.headVersion,
         entryFile: model.entryFile,
-        parameters: parseScadParameters(files[model.entryFile] ?? ""),
+        parameters: parseParameters(files[model.entryFile] ?? "", model.language),
         files,
       });
     },
@@ -285,8 +299,8 @@ const routes: Array<{ method: string; pattern: RegExp; run: Route }> = [
   },
   {
     method: "GET",
-    pattern: /^models\/([^/]+)\/stl$/,
-    run: async (actor, _request, [ref = ""]) => {
+    pattern: /^models\/([^/]+)\/(stl|step)$/,
+    run: async (actor, _request, [ref = "", format = "stl"]) => {
       const { model } = await visible(decodeURIComponent(ref), actor);
       const compiled = await workspace(model.id).compileHead(model.id, actor.userId, {
         views: [],
@@ -297,6 +311,20 @@ const routes: Array<{ method: string; pattern: RegExp; run: Route }> = [
       if (!compiled.result.ok) {
         throw new ApiError(422, "The model does not compile.", {
           compile: compileJson(compiled.result),
+        });
+      }
+      if (format === "step") {
+        if (!compiled.result.step) {
+          throw new ApiError(
+            400,
+            "STEP export needs a build123d model. OpenSCAD models export STL.",
+          );
+        }
+        return new Response(compiled.result.step, {
+          headers: {
+            "content-type": "model/step",
+            "x-formscript-version": String(compiled.version),
+          },
         });
       }
       return new Response(compiled.result.stl, {

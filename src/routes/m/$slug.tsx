@@ -32,6 +32,8 @@ function SharedModel() {
   const [forking, setForking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const here = `/m/${model.slug}`;
+  // Server compiles need an account, so visitors see a build123d model's gallery picture.
+  const pictureOnly = model.language !== "openscad" && !model.signedIn && model.thumbnail !== null;
 
   async function fork() {
     setForking(true);
@@ -123,9 +125,31 @@ function SharedModel() {
         {model.description && <p className="max-w-prose">{model.description}</p>}
 
         <div className="panel">
-          <ModelPreview source={model.entrySource} />
+          {pictureOnly ? (
+            <div className="grid place-items-center gap-3 p-6 text-center">
+              <img
+                src={model.thumbnail ?? undefined}
+                alt={`${model.title}, seen from the front corner`}
+                className="max-h-[24rem] w-auto"
+              />
+              <p className="text-muted text-sm">
+                This build123d model compiles on the server.{" "}
+                <a href={`/login?next=${encodeURIComponent(here)}`} className="link">
+                  Sign in
+                </a>{" "}
+                to turn it and try its sliders.
+              </p>
+            </div>
+          ) : (
+            <ModelPreview
+              source={model.entrySource}
+              language={model.language}
+              modelRef={model.slug}
+              signInHref={`/login?next=${encodeURIComponent(here)}`}
+            />
+          )}
         </div>
-        <p className="text-muted text-sm">
+        <p className="text-muted text-sm" hidden={pictureOnly}>
           Sliders change only this preview. Fork the model to keep your changes.
           {model.fileNames.length > 1 &&
             ` It has ${model.fileNames.length} files; the preview compiles ${model.entryFile}.`}

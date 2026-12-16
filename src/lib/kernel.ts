@@ -3,7 +3,20 @@
  * types and limits only.
  */
 
-export type KernelLanguage = "openscad";
+export const KERNEL_LANGUAGES = ["openscad", "build123d"] as const;
+export type KernelLanguage = (typeof KERNEL_LANGUAGES)[number];
+
+export const LANGUAGE_INFO: Record<
+  KernelLanguage,
+  { name: string; extension: string; defaultEntry: string }
+> = {
+  openscad: { name: "OpenSCAD", extension: ".scad", defaultEntry: "main.scad" },
+  build123d: { name: "build123d (Python)", extension: ".py", defaultEntry: "main.py" },
+};
+
+export function isKernelLanguage(value: unknown): value is KernelLanguage {
+  return typeof value === "string" && (KERNEL_LANGUAGES as ReadonlyArray<string>).includes(value);
+}
 
 /** Camera angles a render can ask for. */
 export const VIEW_NAMES = ["iso", "front", "top", "right"] as const;
@@ -68,6 +81,8 @@ export type KernelResult =
       ok: true;
       /** Binary STL. */
       stl: ArrayBuffer;
+      /** A STEP file of the exact solid, from B-rep kernels such as build123d. */
+      step?: ArrayBuffer;
       stats: GeometryStats;
       /** Warnings only, since the compile succeeded. */
       diagnostics: Array<Diagnostic>;
@@ -81,16 +96,21 @@ export type KernelResult =
   | { ok: false; reason: KernelRefusal; message: string };
 
 /** Paths are kept simple so they mean the same thing in every kernel and on every disk. */
-const FILE_PATH = /^(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.scad$/;
+const FILE_PATH = /^(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
 
 /** Returns why a set of files cannot be compiled, or null if it can. */
-export function checkFiles(files: Record<string, string>, entry: string): string | null {
+export function checkFiles(
+  files: Record<string, string>,
+  entry: string,
+  language: KernelLanguage = "openscad",
+): string | null {
+  const { extension } = LANGUAGE_INFO[language];
   const paths = Object.keys(files);
   if (paths.length === 0) return "Expected at least one file.";
   if (paths.length > MAX_FILES) return `Expected at most ${MAX_FILES} files.`;
   for (const path of paths) {
-    if (!FILE_PATH.test(path) || path.length > 200) {
-      return `"${path}" is not a valid file name. Use letters, digits, dashes and folders, ending in .scad.`;
+    if (!FILE_PATH.test(path) || !path.endsWith(extension) || path.length > 200) {
+      return `"${path}" is not a valid file name. Use letters, digits, dashes and folders, ending in ${extension}.`;
     }
     const source = files[path];
     if (typeof source !== "string") return `Expected the source of "${path}" as text.`;

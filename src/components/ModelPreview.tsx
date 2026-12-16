@@ -1,26 +1,43 @@
 import { ClientOnly } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useOpenScadCompiler } from "../hooks/useOpenScadCompiler";
-import { parseScadParameters, updateScadParameter } from "../lib/scad-params";
+import { useServerCompiler } from "../hooks/useServerCompiler";
+import { parseParameters, updateParameter } from "../lib/parameters";
 import { ParameterSliders } from "./ParameterSliders";
 import { Viewport3D } from "./Viewport3D";
+import type { KernelLanguage } from "../lib/kernel";
 
 const SLIDER_DEBOUNCE_MS = 150;
 
 /**
- * A 3D view of OpenSCAD source compiled in the browser, with its Customizer sliders. Slider
- * changes only affect this preview; nothing is saved.
+ * A 3D view of a model with its Customizer sliders. OpenSCAD compiles in the browser; other
+ * kernels compile on the server for a signed-in viewer, which needs `modelRef`. Slider changes
+ * only affect this preview; nothing is saved.
  */
 export function ModelPreview({
   source,
+  language = "openscad",
+  modelRef,
+  signInHref,
   className = "h-[28rem]",
 }: {
   source: string;
+  language?: KernelLanguage;
+  /** The model's share slug or id, for server compiles. */
+  modelRef?: string;
+  /** Where to sign in when a server compile needs a session. */
+  signInHref?: string;
   className?: string;
 }) {
   const [code, setCode] = useState(source);
-  const parameters = useMemo(() => parseScadParameters(code), [code]);
-  const { compile, isCompiling, stlBuffer, compileMs, failure } = useOpenScadCompiler();
+  const parameters = useMemo(() => parseParameters(code, language), [code, language]);
+  const browserCompiler = useOpenScadCompiler();
+  const serverCompiler = useServerCompiler(modelRef);
+  const inBrowser = language === "openscad";
+  const { compile, isCompiling, stlBuffer, compileMs, failure } = inBrowser
+    ? browserCompiler
+    : serverCompiler;
+  const needsSignIn = !inBrowser && serverCompiler.needsSignIn;
   const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   useEffect(() => {
@@ -29,7 +46,7 @@ export function ModelPreview({
   }, [compile, source]);
 
   function changeParameter(name: string, value: number) {
-    const nextCode = updateScadParameter(code, name, value);
+    const nextCode = updateParameter(code, language, name, value);
     setCode(nextCode);
     clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => void compile(nextCode), SLIDER_DEBOUNCE_MS);
@@ -48,10 +65,19 @@ export function ModelPreview({
           <p role="alert" className="alert mb-3">
             {failure.sourceAtFault
               ? "These settings do not make a valid model, so the view shows the last one that worked."
-              : failure.stderr}
+              : failure.stderr}{" "}
+            {needsSignIn && signInHref && (
+              <a href={signInHref} className="underline">
+                Sign in
+              </a>
+            )}
           </p>
         )}
-        <ParameterSliders parameters={parameters} disabled={false} onChange={changeParameter} />
+        <ParameterSliders
+          parameters={parameters}
+          disabled={needsSignIn}
+          onChange={changeParameter}
+        />
       </div>
     </div>
   );

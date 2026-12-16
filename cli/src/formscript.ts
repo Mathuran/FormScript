@@ -152,15 +152,23 @@ async function readLink(dir: string): Promise<Link> {
 const writeLink = (dir: string, link: Link) =>
   writeFile(join(dir, LINK_FILE), `${JSON.stringify(link, null, 2)}\n`);
 
-/** Every .scad file under the folder, by path with forward slashes. */
+/** Source files: OpenSCAD and Python (build123d). */
+const SOURCE_FILE = /\.(scad|py)$/;
+
+/** Every source file under the folder, by path with forward slashes. */
 async function readLocal(dir: string): Promise<Record<string, string>> {
   const files: Record<string, string> = {};
   const entries = await readdir(dir, { recursive: true, withFileTypes: true });
   for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith(".scad")) continue;
+    if (!entry.isFile() || !SOURCE_FILE.test(entry.name)) continue;
     const full = join(entry.parentPath, entry.name);
     const path = relative(dir, full).split(sep).join("/");
-    if (path.split("/").some((part) => part.startsWith(".") || part === "node_modules")) continue;
+    if (
+      path
+        .split("/")
+        .some((part) => part.startsWith(".") || ["node_modules", "__pycache__"].includes(part))
+    )
+      continue;
     files[path] = await readFile(full, "utf8");
   }
   return files;
@@ -256,11 +264,20 @@ async function login(values: { key?: string | undefined; url?: string | undefine
 async function list() {
   const config = await loadConfig();
   const { models } = await api<{
-    models: Array<{ id: string; title: string; version: number; visibility: string }>;
+    models: Array<{
+      id: string;
+      title: string;
+      language: string;
+      version: number;
+      visibility: string;
+    }>;
   }>(config, "GET", "models");
   if (models.length === 0) out("No models yet. Create one with `formscript create`.");
   for (const model of models) {
-    out(`${model.id}  v${model.version}  ${model.visibility.padEnd(8)}  ${model.title}`);
+    const kernel = model.language === "build123d" ? "build123d" : "openscad";
+    out(
+      `${model.id}  v${model.version}  ${model.visibility.padEnd(8)}  ${kernel.padEnd(9)}  ${model.title}`,
+    );
   }
 }
 
@@ -363,13 +380,15 @@ async function render(
   }
 }
 
-async function exportStl(ref: string | undefined, output: string | undefined) {
+async function exportFile(ref: string | undefined, output: string | undefined, step: boolean) {
   const config = await loadConfig();
   const id = await target(ref);
-  const stl = await api<ArrayBuffer>(config, "GET", `models/${encodeURIComponent(id)}/stl`);
-  const file = resolve(output ?? "model.stl");
-  await writeFile(file, Buffer.from(stl));
-  out(`Wrote ${relative(process.cwd(), file)} (${Math.round(stl.byteLength / 1024)} KB)`);
+  // STEP when asked for, or when the output file is named .step or .stp.
+  const format = step || /\.(step|stp)$/i.test(output ?? "") ? "step" : "stl";
+  const bytes = await api<ArrayBuffer>(config, "GET", `models/${encodeURIComponent(id)}/${format}`);
+  const file = resolve(output ?? `model.${format}`);
+  await writeFile(file, Buffer.from(bytes));
+  out(`Wrote ${relative(process.cwd(), file)} (${Math.round(bytes.byteLength / 1024)} KB)`);
 }
 
 async function create(
@@ -382,14 +401,18 @@ async function create(
   const dir = resolve(dirArg ?? ".");
   if (existsSync(join(dir, LINK_FILE))) throw new CliError(`${dir} is already linked to a model.`);
   const files = await readLocal(dir);
-  if (Object.keys(files).length === 0) throw new CliError(`No .scad files in ${dir}.`);
-  const entryFile =
-    entry ?? ("main.scad" in files ? "main.scad" : (Object.keys(files)[0] ?? "main.scad"));
+  const paths = Object.keys(files);
+  if (paths.length === 0) throw new CliError(`No .scad or .py files in ${dir}.`);
+  // A folder of Python files is a build123d model; anything with .scad files is OpenSCAD.
+  const language = paths.some((path) => path.endsWith(".scad")) ? "openscad" : "build123d";
+  const defaultEntry = language === "openscad" ? "main.scad" : "main.py";
+  const sources = paths.filter((path) => path.endsWith(language === "openscad" ? ".scad" : ".py"));
+  const entryFile = entry ?? (defaultEntry in files ? defaultEntry : (sources[0] ?? defaultEntry));
   const result = await api<{ id: string; version: number; compile: Compile | null }>(
     config,
     "POST",
     "models",
-    { title, files, entry: entryFile },
+    { title, language, files, entry: entryFile },
   );
   await writeLink(dir, {
     modelId: result.id,
@@ -444,7 +467,7 @@ async function watchFolder(dirArg: string | undefined, message: string | undefin
     });
 
   watch(dir, { recursive: true }, (_event, file) => {
-    if (!file || !String(file).endsWith(".scad")) return;
+    if (!file || !SOURCE_FILE.test(String(file))) return;
     clearTimeout(timer);
     timer = setTimeout(() => void pushNow(), PUSH_DEBOUNCE_MS);
   });
@@ -485,8 +508,8 @@ Usage:
   formscript push [-m message] [folder]            Upload local edits as a new version
   formscript watch [folder]                        Push on save, pull versions made elsewhere
   formscript render [model|folder] [--views iso,front,top,right] [--size 768] [--out dir]
-  formscript export [model|folder] [-o model.stl]  Download the compiled STL
-  formscript create <title> [folder] [--entry main.scad]   Make a model from local .scad files
+  formscript export [model|folder] [-o model.stl] [--step]   Download the STL, or STEP for build123d
+  formscript create <title> [folder] [--entry main.scad]   Make a model from local .scad or .py files
   formscript fork <model|share link> [folder]      Copy a model into your account and pull it
 
 Environment: FORMSCRIPT_API_KEY and FORMSCRIPT_URL override the saved login.`;
@@ -503,6 +526,7 @@ async function main() {
       size: { type: "string" },
       out: { type: "string", short: "o" },
       entry: { type: "string" },
+      step: { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -526,7 +550,7 @@ async function main() {
     case "render":
       return render(first, values);
     case "export":
-      return exportStl(first, values.out);
+      return exportFile(first, values.out, values.step ?? false);
     case "create":
       return create(first, second, values.entry);
     case "fork":

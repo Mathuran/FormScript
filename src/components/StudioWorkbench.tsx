@@ -3,11 +3,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useAiCad } from "../hooks/useAiCad";
 import { useModelLive } from "../hooks/useModelLive";
 import { useOpenScadCompiler } from "../hooks/useOpenScadCompiler";
-import { parseScadParameters, updateScadParameter } from "../lib/scad-params";
+import { useServerCompiler } from "../hooks/useServerCompiler";
+import { LANGUAGE_INFO } from "../lib/kernel";
+import { parseParameters, updateParameter } from "../lib/parameters";
 import { MAX_SELECTIONS } from "../lib/selection";
 import {
   MAX_TITLE_LENGTH,
   copyTitle,
+  exportStep,
   forkModel,
   restoreVersion,
   saveModel,
@@ -21,6 +24,7 @@ import { ServerCheckAlert, ServerCheckStatus } from "./ServerCheck";
 import { ShareSettings } from "./ShareSettings";
 import { useErrorToast } from "./toast";
 import { Viewport3D } from "./Viewport3D";
+import type { KernelLanguage } from "../lib/kernel";
 import type { ModelSelection } from "../lib/selection";
 import type { Visibility } from "../lib/sharing";
 import type { GeneratedModel } from "../server/ai-cad";
@@ -36,6 +40,8 @@ export interface WorkbenchModel {
   id?: string;
   title: string;
   scadCode: string;
+  /** OpenSCAD compiles in the browser; other kernels, such as build123d, on the server. */
+  language?: KernelLanguage;
   promptHistory: Array<string>;
   /** The newest version, with its server check. Absent for a model not saved yet. */
   version?: VersionSummary | null;
@@ -67,8 +73,15 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
   /** The prompts that led to the model on screen, oldest first. */
   const [promptHistory, setPromptHistory] = useState(model.promptHistory);
   const [saved, setSaved] = useState(model);
-  const parameters = useMemo(() => parseScadParameters(code), [code]);
-  const { compile, isCompiling, stlBuffer, compileMs, failure } = useOpenScadCompiler();
+  const language = model.language ?? "openscad";
+  // The AI prompt writes OpenSCAD, so other kernels are edited by agents or the CLI.
+  const inBrowser = language === "openscad";
+  const parameters = useMemo(() => parseParameters(code, language), [code, language]);
+  const browserCompiler = useOpenScadCompiler();
+  const serverCompiler = useServerCompiler(id);
+  const { compile, isCompiling, stlBuffer, compileMs, failure } = inBrowser
+    ? browserCompiler
+    : serverCompiler;
   const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const { status, isBusy, generate, reset } = useAiCad({ compile, onModel: showModel });
   const pendingPromptRef = useRef("");
@@ -81,7 +94,7 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
   const navigate = useNavigate();
   const showError = useErrorToast();
   const hydrated = useHydrated();
-  const [pending, setPending] = useState<"save" | "fork" | null>(null);
+  const [pending, setPending] = useState<"save" | "fork" | "step" | null>(null);
   const [serverCheck, setServerCheck] = useState<ServerCheckState>(model.version?.check ?? null);
   const [history, setHistory] = useState(model.history ?? []);
   /** The newest version this tab has seen, so older or repeated news is ignored. */
@@ -114,7 +127,7 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
 
   async function save() {
     setPending("save");
-    const snapshot = { title: title.trim(), scadCode: code, promptHistory };
+    const snapshot = { title: title.trim(), scadCode: code, language, promptHistory };
     try {
       const result = await saveModel({
         data: { ...(id === undefined ? {} : { id }), ...snapshot },
@@ -205,13 +218,27 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
     }
   }
 
+  async function downloadStep(modelId: string) {
+    setPending("step");
+    try {
+      const result = await exportStep({ data: modelId });
+      // The link answers with a download, so the Studio stays open.
+      if (result.ok) window.location.assign(result.url);
+      else showError(result.error);
+    } catch {
+      showError("Could not export a STEP file. Please try again.");
+    } finally {
+      setPending(null);
+    }
+  }
+
   async function fork(modelId: string) {
     setPending("fork");
     try {
       // With unsaved changes, the copy takes what is on screen and the original stays as it was.
       const result = isDirty
         ? await saveModel({
-            data: { title: copyTitle(title.trim()), scadCode: code, promptHistory },
+            data: { title: copyTitle(title.trim()), scadCode: code, language, promptHistory },
           })
         : await forkModel({ data: modelId });
       if (result.ok) await openModel(result.id, false);
@@ -229,7 +256,7 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
   }, [compile, initialCode]);
 
   function changeParameter(name: string, value: number) {
-    const nextCode = updateScadParameter(code, name, value);
+    const nextCode = updateParameter(code, language, name, value);
     setCode(nextCode);
     setMarked({ on: null, selections: NO_SELECTIONS });
     clearTimeout(debounceRef.current);
@@ -358,16 +385,36 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
         </div>
       )}
 
-      <PromptBar
-        status={status}
-        isBusy={isBusy}
-        onSubmit={submitPrompt}
-        onCancel={reset}
-        onUndo={beforePrompt ? undoPrompt : null}
-        selectionIds={selections.map((selection) => selection.id)}
-        onRemoveSelection={removeSelection}
-        inputRef={promptInputRef}
-      />
+      {inBrowser ? (
+        <PromptBar
+          status={status}
+          isBusy={isBusy}
+          onSubmit={submitPrompt}
+          onCancel={reset}
+          onUndo={beforePrompt ? undoPrompt : null}
+          selectionIds={selections.map((selection) => selection.id)}
+          onRemoveSelection={removeSelection}
+          inputRef={promptInputRef}
+        />
+      ) : (
+        <div className="studio-notice flex flex-wrap items-center gap-3 px-4 py-2">
+          <p className="text-sm">
+            A {LANGUAGE_INFO[language].name} model. It compiles on the server, so slider changes
+            take a few seconds. Edit its code from an agent over MCP or with the formscript CLI.
+          </p>
+          {id !== undefined && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void downloadStep(id)}
+              disabled={!canStore || isDirty}
+              title={isDirty ? "Save first: STEP is made from the saved version" : undefined}
+            >
+              {pending === "step" ? "Exporting..." : "Download .STEP"}
+            </button>
+          )}
+        </div>
+      )}
 
       <section aria-label="Preview" className="studio-viewport">
         {/* Three.js needs a browser, and this also keeps it out of the server bundle. */}
@@ -376,11 +423,13 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
             stlBuffer={stlBuffer}
             compileMs={compileMs}
             isCompiling={isCompiling}
-            selecting={{
-              selections,
-              onSelect: addSelection,
-              blockedReason: whySelectingIsBlocked(),
-            }}
+            {...(inBrowser && {
+              selecting: {
+                selections,
+                onSelect: addSelection,
+                blockedReason: whySelectingIsBlocked(),
+              },
+            })}
           />
         </ClientOnly>
       </section>

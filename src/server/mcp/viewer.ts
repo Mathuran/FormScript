@@ -5,7 +5,7 @@ import {
 } from "@modelcontextprotocol/ext-apps/server";
 import { env } from "cloudflare:workers";
 import * as z from "zod";
-import { parseScadParameters, updateScadParameter } from "../../lib/scad-params";
+import { parseParameters, updateParameter } from "../../lib/parameters";
 import { VIEWER_URI } from "../../lib/viewer";
 import { storeExport } from "../exports";
 import { compileOnServer } from "../kernel";
@@ -115,7 +115,7 @@ export function registerViewer(
         wait: true,
       });
       const files = await readFiles(env.DB, model.id);
-      const parameters = parseScadParameters(files[model.entryFile] ?? "");
+      const parameters = parseParameters(files[model.entryFile] ?? "", model.language);
       const view = await viewerModel(
         model,
         actor,
@@ -158,12 +158,14 @@ export function registerViewer(
       }
       const files = await readFiles(env.DB, model.id);
       let source = files[model.entryFile] ?? "";
-      const known = new Set(parseScadParameters(source).map((parameter) => parameter.name));
+      const known = new Set(
+        parseParameters(source, model.language).map((parameter) => parameter.name),
+      );
       for (const [name, value] of Object.entries(values)) {
-        if (known.has(name)) source = updateScadParameter(source, name, value);
+        if (known.has(name)) source = updateParameter(source, model.language, name, value);
       }
       const result = await compileOnServer(actor.userId, model.id, {
-        language: "openscad",
+        language: model.language,
         files: { ...files, [model.entryFile]: source },
         entry: model.entryFile,
         views: [],
@@ -173,7 +175,7 @@ export function registerViewer(
         model,
         actor,
         model.headVersion,
-        parseScadParameters(source),
+        parseParameters(source, model.language),
         result,
       );
       return {

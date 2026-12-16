@@ -3,6 +3,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { cadModels, modelFiles, modelVersions } from "../../db/schema";
 import { checkFiles } from "../../lib/kernel";
 import { getVersion, readFiles } from "./versions";
+import type { KernelLanguage } from "../../lib/kernel";
 import type { Actor, CompileOptions, WriteRequest, WriteResult } from "./model-workspace";
 
 export type { Actor, CompileOptions, WriteRequest, WriteResult };
@@ -12,6 +13,8 @@ export const workspace = (modelId: string) => env.WORKSPACE.getByName(modelId);
 
 export interface NewModel {
   title: string;
+  /** Defaults to OpenSCAD. */
+  language?: KernelLanguage;
   description?: string;
   files: Record<string, string>;
   entry: string;
@@ -34,7 +37,8 @@ export async function createModel(
   model: NewModel,
   { checkInBackground = true }: { checkInBackground?: boolean } = {},
 ): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
-  const problem = checkFiles(model.files, model.entry);
+  const language = model.language ?? "openscad";
+  const problem = checkFiles(model.files, model.entry, language);
   if (problem) return { ok: false, error: problem };
 
   const id = crypto.randomUUID();
@@ -53,6 +57,7 @@ export async function createModel(
       scadCode: model.files[model.entry] ?? "",
       promptHistoryJson: model.promptHistoryJson ?? "[]",
       entryFile: model.entry,
+      language,
       headVersion: 1,
       forkedFromId: model.forkedFromId ?? null,
     }),

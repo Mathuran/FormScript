@@ -31,7 +31,7 @@
       "class_name": "CadKernel",
       "scheduling_policy": "durable_object",
       "images": {
-        "kernel": { "dockerfile": "./containers/openscad/Dockerfile" },
+        "kernel": { "dockerfile": "./containers/kernel/Dockerfile" },
       },
     },
   ],

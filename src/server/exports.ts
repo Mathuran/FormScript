@@ -27,13 +27,22 @@ const safeName = (title: string) =>
     .replace(/\s+/g, "-")
     .slice(0, 80) || "model";
 
+export type ExportFormat = "stl" | "step";
+
+const CONTENT_TYPES: Record<ExportFormat, string> = { stl: "model/stl", step: "model/step" };
+
 /** Stores an export and returns a link to it that works for EXPORT_LINK_TTL_MS. */
-export async function storeExport(stl: ArrayBuffer, title: string, version: number) {
+export async function storeExport(
+  bytes: ArrayBuffer,
+  title: string,
+  version: number,
+  format: ExportFormat = "stl",
+) {
   const key = `${KEY_PREFIX}${crypto.randomUUID()}`;
-  const fileName = `${safeName(title)}-v${version}.stl`;
-  await env.EXPORTS.put(key, stl, {
+  const fileName = `${safeName(title)}-v${version}.${format}`;
+  await env.EXPORTS.put(key, bytes, {
     httpMetadata: {
-      contentType: "model/stl",
+      contentType: CONTENT_TYPES[format],
       contentDisposition: `attachment; filename="${fileName}"`,
     },
   });
