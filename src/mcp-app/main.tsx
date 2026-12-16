@@ -2,7 +2,7 @@ import { applyDocumentTheme } from "@modelcontextprotocol/ext-apps";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { isViewerModel } from "../lib/viewer";
-import { app, applyHostStyles, deviceTheme, structured } from "./host";
+import { app, applyHostStyles, connect, deviceTheme, structured } from "./host";
 import { CardSkeleton, Viewer } from "./Viewer";
 import { Workspace, isWorkspaceData } from "./Workspace";
 import "./viewer.css";
@@ -39,8 +39,7 @@ function Root() {
       setHost((current) => ({ ...current, ...update }));
     };
     applyDocumentTheme(deviceTheme());
-    void app
-      .connect()
+    void connect()
       .then(() => {
         const context = app.getHostContext() ?? {};
         applyHostStyles(context);

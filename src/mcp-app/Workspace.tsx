@@ -1,13 +1,22 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ParameterSliders } from "../components/ParameterSliders";
 import { Viewport3D } from "../components/Viewport3D";
 import { VISIBILITIES, VISIBILITY_LABELS, isVisibility } from "../lib/sharing";
 import { PYTHON_STARTER_CODE, STARTER_CODE } from "../lib/starter-model";
 import { isWorkspaceModel, isWorkspaceSummary } from "../lib/viewer";
-import { app, callTool, hostDownload, isNarrow, safeAreaStyle, structured, textOf } from "./host";
+import {
+  app,
+  callTool,
+  hostDownload,
+  isNarrow,
+  safeAreaStyle,
+  setAppTools,
+  structured,
+  textOf,
+} from "./host";
 import { useLiveModel } from "./useLiveModel";
 import { CardSkeleton } from "./Viewer";
-import type { Theme } from "./host";
+import type { AppTool, Theme } from "./host";
 import type { Visibility } from "../lib/sharing";
 import type { WorkspaceModel, WorkspaceSummary } from "../lib/viewer";
 import type { McpUiHostContext } from "@modelcontextprotocol/ext-apps";
@@ -58,6 +67,120 @@ function ago(time: number) {
 
 const languageName = (language: string) => (language === "build123d" ? "build123d" : "OpenSCAD");
 
+/** How often the open model is checked for versions saved elsewhere, such as by the agent. */
+const FOLLOW_MS = 4_000;
+/** After this many checks with no change, check less often. */
+const FOLLOW_QUIET_CHECKS = 30;
+const FOLLOW_SLOW_MS = 15_000;
+
+const PANELS = ["library", "sliders", "code", "versions", "share"] as const;
+type Panel = (typeof PANELS)[number];
+
+function isPanel(value: unknown): value is Panel {
+  return typeof value === "string" && (PANELS as ReadonlyArray<string>).includes(value);
+}
+
+interface Head {
+  version: number;
+  author: string | null;
+}
+
+function isHead(value: unknown): value is Head {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as Record<string, unknown>).version === "number"
+  );
+}
+
+/** What the app tools can do to the open workspace. Refreshed on every render. */
+interface WorkspaceControls {
+  describe: () => string;
+  openModel: (id: string) => Promise<string>;
+  showPanel: (panel: Panel) => string;
+  tryValues: (values: Record<string, unknown>) => string;
+}
+
+/**
+ * Tools the agent can call while the workspace is open, so "open my bracket" or "try it 80 wide"
+ * changes what the user sees. The definitions never change, so an approval the user saves holds.
+ */
+function workspaceTools(controls: { current: WorkspaceControls }): Array<AppTool> {
+  return [
+    {
+      name: "get_workspace_view",
+      title: "See the open workspace",
+      description:
+        "Describes what the user has open in the FormScript workspace: the model, its version, the panel, and slider values or code edits they have not saved.",
+      inputSchema: { type: "object", properties: {} },
+      run: () => Promise.resolve(controls.current.describe()),
+    },
+    {
+      name: "open_model_in_workspace",
+      title: "Open a model in the workspace",
+      description:
+        "Opens one of the user's models, or a shared model, in the FormScript workspace they have open.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          model_id: {
+            type: "string",
+            description: "A model id from list_models, or a share link.",
+          },
+        },
+        required: ["model_id"],
+      },
+      run: (args) => {
+        if (typeof args.model_id !== "string") {
+          return Promise.reject(new Error("Pass model_id as a string."));
+        }
+        return controls.current.openModel(args.model_id);
+      },
+    },
+    {
+      name: "show_workspace_panel",
+      title: "Show a workspace panel",
+      description:
+        "Switches the open FormScript workspace to the library or to the open model's sliders, code, versions or share panel.",
+      inputSchema: {
+        type: "object",
+        properties: { panel: { type: "string", enum: [...PANELS] } },
+        required: ["panel"],
+      },
+      run: (args) => {
+        if (!isPanel(args.panel)) {
+          return Promise.reject(new Error(`panel must be one of ${PANELS.join(", ")}.`));
+        }
+        return Promise.resolve(controls.current.showPanel(args.panel));
+      },
+    },
+    {
+      name: "try_slider_values",
+      title: "Try slider values",
+      description:
+        "Moves sliders of the model open in the FormScript workspace and shows the result without saving, so the user can look and save it themselves.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          values: {
+            type: "object",
+            description: 'Parameter names mapped to numbers, such as {"width": 80}.',
+            additionalProperties: { type: "number" },
+          },
+        },
+        required: ["values"],
+      },
+      run: (args) => {
+        const values = args.values;
+        if (typeof values !== "object" || values === null) {
+          return Promise.reject(new Error('Pass values such as {"width": 80}.'));
+        }
+        return Promise.resolve(controls.current.tryValues(values as Record<string, unknown>));
+      },
+    },
+  ];
+}
+
 /**
  * The FormScript workspace inside the chat: the user's library, and an editor for one model with
  * its sliders, code, versions and sharing. Opened by open_workspace, by the agent or from the
@@ -74,6 +197,8 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
   const [filter, setFilter] = useState("");
   /** What the last change did, such as "Saved version 6." Problems go in note instead. */
   const [message, setMessage] = useState<string | null>(null);
+  /** A version saved elsewhere while the user had unsaved changes here. */
+  const [pending, setPending] = useState<Head | null>(null);
 
   const fullscreen = host.displayMode === "fullscreen";
   const canFullscreen = host.availableDisplayModes?.includes("fullscreen") ?? false;
@@ -81,6 +206,7 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
   const present = useCallback(
     async (next: WorkspaceModel, keepTab: boolean) => {
       await show(next);
+      setPending(null);
       setFile((current) =>
         keepTab && current && current in next.files ? current : next.entryFile,
       );
@@ -122,16 +248,24 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
     if (isWorkspaceData(data)) setModels(data.models);
   }
 
-  async function openModel(id: string, keepTab = false) {
+  /** Opens a model, or throws why it could not. */
+  async function loadModel(id: string, keepTab = false) {
     setOpening(id);
     try {
       const next = structured(await callTool("workspace_model", { model_id: id }), "model");
       if (!isWorkspaceModel(next)) throw new Error("That model could not be opened.");
       await present(next, keepTab);
-    } catch (error) {
-      setNote(error instanceof Error ? error.message : "That model could not be opened.");
+      return next;
     } finally {
       setOpening(null);
+    }
+  }
+
+  async function openModel(id: string, keepTab = false) {
+    try {
+      await loadModel(id, keepTab);
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : "That model could not be opened.");
     }
   }
 
@@ -211,11 +345,144 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
     setFile(null);
   }
 
+  const edited =
+    model !== null && Object.keys(drafts).some((path) => drafts[path] !== model.files[path]);
+  const dirty = edited || changed;
+
+  // Follows versions saved elsewhere, by the agent, the Studio or the CLI, so its edits show up
+  // here as it makes them. Unsaved work here is never replaced without the user's say.
+  const busyRef = useRef(false);
+  busyRef.current = busy || opening !== null;
+  const onNewVersion = useRef<(head: Head) => void>(() => undefined);
+  onNewVersion.current = (head) => {
+    if (!model) return;
+    if (dirty) {
+      setPending(head);
+      return;
+    }
+    void openModel(model.id, true).then(() =>
+      setMessage(`${head.author ?? "Someone"} saved version ${head.version}.`),
+    );
+  };
+  const modelId = model?.id;
+  const modelVersion = model?.version;
+  useEffect(() => {
+    if (modelId === undefined || modelVersion === undefined) return;
+    let stopped = false;
+    let quiet = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    async function check() {
+      if (document.visibilityState === "visible" && !busyRef.current) {
+        try {
+          const head = structured(await callTool("workspace_head", { model_id: modelId }), "head");
+          if (isHead(head) && modelVersion !== undefined && head.version > modelVersion) {
+            quiet = 0;
+            if (!stopped) onNewVersion.current(head);
+          } else {
+            quiet++;
+          }
+        } catch {
+          quiet++;
+        }
+      }
+      if (!stopped) {
+        timer = setTimeout(
+          () => void check(),
+          quiet > FOLLOW_QUIET_CHECKS ? FOLLOW_SLOW_MS : FOLLOW_MS,
+        );
+      }
+    }
+    timer = setTimeout(() => void check(), FOLLOW_MS);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [modelId, modelVersion]);
+
+  const controls = useRef<WorkspaceControls | null>(null);
+  controls.current = {
+    describe: () =>
+      JSON.stringify({
+        displayMode: host.displayMode ?? "inline",
+        screen: model ? "model" : "library",
+        libraryModels: models.length,
+        ...(model && {
+          model: {
+            id: model.id,
+            title: model.title,
+            version: model.version,
+            language: model.language,
+            readOnly: model.readOnly,
+            panel: tab,
+            file: file ?? model.entryFile,
+            unsavedSliderValues: live.values,
+            unsavedFiles: Object.keys(drafts).filter((path) => drafts[path] !== model.files[path]),
+            problem: model.problem,
+          },
+        }),
+      }),
+    openModel: async (id) => {
+      const opened = await loadModel(id);
+      return `Opened ${opened.title} (version ${opened.version}) in the workspace.`;
+    },
+    showPanel: (panel) => {
+      if (panel === "library") {
+        back();
+        return "Showing the library.";
+      }
+      if (!model) throw new Error("No model is open. Open one first.");
+      if (model.readOnly && (panel === "versions" || panel === "share")) {
+        throw new Error(`Someone else's model has no ${panel} panel.`);
+      }
+      setTab(panel);
+      return `Showing ${panel}.`;
+    },
+    tryValues: (values) => {
+      if (!model) throw new Error("No model is open. Open one first.");
+      const known = new Map(model.parameters.map((parameter) => [parameter.name, parameter]));
+      const update: Record<string, number> = {};
+      const problems: Array<string> = [];
+      for (const [name, value] of Object.entries(values)) {
+        const parameter = known.get(name);
+        if (!parameter) problems.push(`no slider named ${name}`);
+        else if (typeof value !== "number" || !Number.isFinite(value))
+          problems.push(`${name} needs a number`);
+        else update[name] = Math.min(parameter.max, Math.max(parameter.min, value));
+      }
+      if (problems.length > 0) {
+        const names = [...known.keys()].join(", ") || "none";
+        throw new Error(`Nothing moved: ${problems.join("; ")}. Sliders: ${names}.`);
+      }
+      setTab("sliders");
+      live.tryValues(update);
+      const summary = Object.entries(update)
+        .map(([name, value]) => `${name} = ${value}`)
+        .join(", ");
+      return `Previewing ${summary} on ${model.title}. Not saved; the user can save it.`;
+    },
+  };
+
+  useEffect(() => {
+    const ref = controls as { current: WorkspaceControls };
+    setAppTools(workspaceTools(ref));
+    return () => setAppTools([]);
+  }, []);
+
   const openStudio = model?.studioUrl
     ? () => void app.openLink({ url: model.studioUrl ?? "" })
     : null;
 
-  const status = note ? (
+  const status = pending ? (
+    <div role="status" className="border-line flex items-center gap-2 border-b px-3 py-2 text-sm">
+      <p className="min-w-0 flex-1">
+        {pending.author ?? "Someone"} saved version {pending.version}. Loading it drops your unsaved
+        changes.
+      </p>
+      <button type="button" className="btn" onClick={() => model && void openModel(model.id, true)}>
+        Load it
+      </button>
+    </div>
+  ) : note ? (
     <p role="status" className="alert m-3 text-sm">
       {note}
     </p>
@@ -376,7 +643,6 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
   const download = hostDownload(model.title);
   const currentFile = file ?? model.entryFile;
   const source = drafts[currentFile] ?? model.files[currentFile] ?? "";
-  const edited = Object.keys(drafts).some((path) => drafts[path] !== model.files[path]);
   const tabs: Array<Tab> = model.readOnly
     ? ["sliders", "code"]
     : ["sliders", "code", "versions", "share"];

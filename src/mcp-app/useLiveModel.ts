@@ -89,8 +89,13 @@ export function useLiveModel<T extends ViewerModel>(viewName: string) {
   }
 
   function change(name: string, value: number) {
+    tryValues({ [name]: value });
+  }
+
+  /** Moves several sliders at once and previews them together. */
+  function tryValues(update: Record<string, number>) {
     if (!model) return;
-    const nextValues = { ...values, [name]: value };
+    const nextValues = { ...values, ...update };
     setValues(nextValues);
     rememberState({ modelId: model.id, version: model.version, values: nextValues });
     clearTimeout(timer.current);
@@ -141,6 +146,7 @@ export function useLiveModel<T extends ViewerModel>(viewName: string) {
     show,
     clear,
     change,
+    tryValues,
     save,
   };
 }
