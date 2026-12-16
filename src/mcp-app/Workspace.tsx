@@ -1,0 +1,609 @@
+import { useCallback, useEffect, useState } from "react";
+import { ParameterSliders } from "../components/ParameterSliders";
+import { Viewport3D } from "../components/Viewport3D";
+import { VISIBILITIES, VISIBILITY_LABELS, isVisibility } from "../lib/sharing";
+import { PYTHON_STARTER_CODE, STARTER_CODE } from "../lib/starter-model";
+import { isWorkspaceModel, isWorkspaceSummary } from "../lib/viewer";
+import { app, callTool, hostDownload, isNarrow, safeAreaStyle, structured, textOf } from "./host";
+import { useLiveModel } from "./useLiveModel";
+import { CardSkeleton } from "./Viewer";
+import type { Theme } from "./host";
+import type { Visibility } from "../lib/sharing";
+import type { WorkspaceModel, WorkspaceSummary } from "../lib/viewer";
+import type { McpUiHostContext } from "@modelcontextprotocol/ext-apps";
+
+export interface WorkspaceData {
+  models: Array<WorkspaceSummary>;
+  open: WorkspaceModel | null;
+}
+
+export function isWorkspaceData(value: unknown): value is WorkspaceData {
+  if (typeof value !== "object" || value === null) return false;
+  const data = value as Record<string, unknown>;
+  return (
+    Array.isArray(data.models) &&
+    data.models.every(isWorkspaceSummary) &&
+    (data.open === null || isWorkspaceModel(data.open))
+  );
+}
+
+interface WorkspaceProps {
+  initial: WorkspaceData;
+  host: McpUiHostContext;
+  theme: Theme;
+  onToggleFullscreen: () => void;
+}
+
+type Tab = "sliders" | "code" | "versions" | "share";
+
+const TAB_LABELS: Record<Tab, string> = {
+  sliders: "Sliders",
+  code: "Code",
+  versions: "Versions",
+  share: "Share",
+};
+
+/** How many recent models the inline card lists. */
+const INLINE_MODELS = 4;
+
+const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+
+function ago(time: number) {
+  const minutes = Math.round((time - Date.now()) / 60_000);
+  if (Math.abs(minutes) < 60) return relative.format(minutes, "minute");
+  const hours = Math.round(minutes / 60);
+  if (Math.abs(hours) < 24) return relative.format(hours, "hour");
+  return relative.format(Math.round(hours / 24), "day");
+}
+
+const languageName = (language: string) => (language === "build123d" ? "build123d" : "OpenSCAD");
+
+/**
+ * The FormScript workspace inside the chat: the user's library, and an editor for one model with
+ * its sliders, code, versions and sharing. Opened by open_workspace, by the agent or from the
+ * host's app list.
+ */
+export function Workspace({ initial, host, theme, onToggleFullscreen }: WorkspaceProps) {
+  const [models, setModels] = useState(initial.models);
+  const live = useLiveModel<WorkspaceModel>("workspace");
+  const { model, stl, parameters, changed, busy, note, setNote, setBusy, show } = live;
+  const [tab, setTab] = useState<Tab>("sliders");
+  const [file, setFile] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [opening, setOpening] = useState<string | null>(null);
+  const [filter, setFilter] = useState("");
+  /** What the last change did, such as "Saved version 6." Problems go in note instead. */
+  const [message, setMessage] = useState<string | null>(null);
+
+  const fullscreen = host.displayMode === "fullscreen";
+  const canFullscreen = host.availableDisplayModes?.includes("fullscreen") ?? false;
+
+  const present = useCallback(
+    async (next: WorkspaceModel, keepTab: boolean) => {
+      await show(next);
+      setFile((current) =>
+        keepTab && current && current in next.files ? current : next.entryFile,
+      );
+      setDrafts({});
+      if (!keepTab) setTab(next.parameters.length > 0 ? "sliders" : "code");
+      // Claude knows what is on screen, so "make it taller" means this model.
+      await app
+        .updateModelContext({
+          content: [
+            {
+              type: "text",
+              text: `The user has ${next.title} (model ${next.id}, ${languageName(next.language)}, version ${next.version}${next.readOnly ? ", someone else's model" : ""}) open in the FormScript workspace.`,
+            },
+          ],
+        })
+        .catch(() => undefined);
+    },
+    [show],
+  );
+
+  useEffect(() => {
+    if (initial.open) void present(initial.open, false);
+  }, [initial.open, present]);
+
+  async function run<T>(work: () => Promise<T>) {
+    setBusy(true);
+    try {
+      return await work();
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : "That did not work. Try again.");
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function refreshLibrary() {
+    const data = structured(await callTool("workspace_library", {}), "workspace");
+    if (isWorkspaceData(data)) setModels(data.models);
+  }
+
+  async function openModel(id: string, keepTab = false) {
+    setOpening(id);
+    try {
+      const next = structured(await callTool("workspace_model", { model_id: id }), "model");
+      if (!isWorkspaceModel(next)) throw new Error("That model could not be opened.");
+      await present(next, keepTab);
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : "That model could not be opened.");
+    } finally {
+      setOpening(null);
+    }
+  }
+
+  /** Opens a model from the inline card, in fullscreen. A click allows the request. */
+  function openFromCard(id: string) {
+    if (canFullscreen && !fullscreen) onToggleFullscreen();
+    void openModel(id);
+  }
+
+  async function afterWrite(text: string) {
+    if (!model) return;
+    await openModel(model.id, true);
+    setMessage(text.split("\n")[0] ?? null);
+    await refreshLibrary();
+  }
+
+  async function saveValues() {
+    if (!model) return;
+    const version = await live.save("Set in the workspace");
+    if (version !== null) await afterWrite(`Saved version ${version}.`);
+  }
+
+  async function saveCode() {
+    if (!model || file === null) return;
+    const content = drafts[file];
+    if (content === undefined) return;
+    const result = await run(() =>
+      callTool("edit_file", {
+        model_id: model.id,
+        path: file,
+        content,
+        message: `Edited ${file} in the workspace`,
+      }),
+    );
+    if (result) await afterWrite(textOf(result));
+  }
+
+  async function restore(version: number) {
+    if (!model) return;
+    const result = await run(() => callTool("revert", { model_id: model.id, version }));
+    if (result) await afterWrite(textOf(result));
+  }
+
+  async function share(visibility: Visibility) {
+    if (!model) return;
+    const result = await run(() => callTool("share_model", { model_id: model.id, visibility }));
+    if (result) await afterWrite(`Now ${VISIBILITY_LABELS[visibility].name.toLowerCase()}.`);
+  }
+
+  async function fork() {
+    if (!model) return;
+    const result = await run(() => callTool("fork_model", { model_id: model.id }));
+    const id = result && /Created model (\S+?)\.?$/.exec(textOf(result))?.[1];
+    if (!id) return;
+    await refreshLibrary();
+    await openModel(id);
+  }
+
+  async function create(language: "openscad" | "build123d") {
+    const result = await run(() =>
+      callTool("create_model", {
+        title: "Untitled model",
+        language,
+        source: language === "build123d" ? PYTHON_STARTER_CODE : STARTER_CODE,
+      }),
+    );
+    const id = result && /Created model (\S+) at/.exec(textOf(result))?.[1];
+    if (!id) return;
+    await refreshLibrary();
+    await openModel(id);
+  }
+
+  function back() {
+    live.clear();
+    setMessage(null);
+    setDrafts({});
+    setFile(null);
+  }
+
+  const openStudio = model?.studioUrl
+    ? () => void app.openLink({ url: model.studioUrl ?? "" })
+    : null;
+
+  const status = note ? (
+    <p role="status" className="alert m-3 text-sm">
+      {note}
+    </p>
+  ) : (
+    message && (
+      <p role="status" className="text-muted mx-3 mt-2 text-sm">
+        {message}
+      </p>
+    )
+  );
+
+  // In the conversation: a short card that leads into the workspace.
+  if (!fullscreen) {
+    if (initial.open && !model) return <CardSkeleton />;
+    return (
+      <main className="bg-surface">
+        <header className="border-line flex items-center gap-2 border-b px-3 py-2">
+          <h1 className="min-w-0 flex-1 truncate font-semibold">
+            {model ? (
+              <>
+                {model.title}{" "}
+                <span className="text-muted text-sm font-normal">v{model.version}</span>
+              </>
+            ) : (
+              <>
+                FormScript{" "}
+                <span className="text-muted text-sm font-normal">
+                  {models.length} model{models.length === 1 ? "" : "s"}
+                </span>
+              </>
+            )}
+          </h1>
+          {canFullscreen ? (
+            <button type="button" className="btn btn-primary" onClick={onToggleFullscreen}>
+              Open workspace
+            </button>
+          ) : (
+            openStudio && (
+              <button type="button" className="btn" onClick={openStudio}>
+                Open in FormScript
+              </button>
+            )
+          )}
+        </header>
+        {status}
+        {model ? (
+          <div className="h-72 sm:h-96">
+            <Viewport3D
+              stlBuffer={stl}
+              compileMs={null}
+              isCompiling={busy}
+              tapToTurn
+              compact
+              colorScheme={theme}
+            />
+          </div>
+        ) : models.length === 0 ? (
+          <p className="text-muted p-3 text-sm">No models yet. Open the workspace to start one.</p>
+        ) : (
+          <ul className="divide-line divide-y">
+            {models.slice(0, INLINE_MODELS).map((row) => (
+              <li key={row.id}>
+                <button
+                  type="button"
+                  className="hover:bg-raised flex min-h-11 w-full items-center gap-3 px-3 py-2 text-left"
+                  onClick={() => openFromCard(row.id)}
+                >
+                  <span className="min-w-0 flex-1 truncate">{row.title}</span>
+                  <span className="text-muted shrink-0 text-xs">
+                    v{row.version} · {ago(row.updatedAt)}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </main>
+    );
+  }
+
+  const doneButton = canFullscreen && host.availableDisplayModes?.includes("inline") && (
+    <button type="button" className="btn" onClick={onToggleFullscreen}>
+      Done
+    </button>
+  );
+
+  if (!model) {
+    const words = filter.trim().toLowerCase();
+    const shown = words ? models.filter((row) => row.title.toLowerCase().includes(words)) : models;
+    return (
+      <main className="bg-surface flex h-dvh flex-col" style={safeAreaStyle(host)}>
+        <header className="border-line flex flex-wrap items-center gap-2 border-b px-3 py-2">
+          <h1 className="min-w-0 flex-1 truncate font-semibold">Your models</h1>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={busy}
+            onClick={() => void create("openscad")}
+          >
+            New model
+          </button>
+          <button
+            type="button"
+            className="btn max-sm:hidden"
+            disabled={busy}
+            onClick={() => void create("build123d")}
+          >
+            New build123d model
+          </button>
+          {doneButton}
+        </header>
+        {status}
+        <div className="min-h-0 flex-1 overflow-auto p-3">
+          {models.length > 6 && (
+            <label className="mb-3 block max-w-sm">
+              <span className="sr-only">Find a model</span>
+              <input
+                type="search"
+                className="field w-full"
+                placeholder="Find a model"
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+              />
+            </label>
+          )}
+          {models.length === 0 ? (
+            <p className="text-muted text-sm">
+              No models yet. Start one here, or ask Claude to make one for you.
+            </p>
+          ) : (
+            <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {shown.map((row) => (
+                <li key={row.id}>
+                  <button
+                    type="button"
+                    className="panel hover:bg-raised flex w-full flex-col items-start gap-1 p-3 text-left"
+                    disabled={opening !== null}
+                    aria-busy={opening === row.id}
+                    onClick={() => void openModel(row.id)}
+                  >
+                    <span className="w-full truncate font-semibold">{row.title}</span>
+                    <span className="text-muted text-xs">
+                      {languageName(row.language)} · v{row.version} · {ago(row.updatedAt)}
+                      {row.visibility !== "private" &&
+                        ` · ${isVisibility(row.visibility) ? VISIBILITY_LABELS[row.visibility].name : row.visibility}`}
+                    </span>
+                    {opening === row.id && <span className="text-muted text-xs">Opening…</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </main>
+    );
+  }
+
+  const download = hostDownload(model.title);
+  const currentFile = file ?? model.entryFile;
+  const source = drafts[currentFile] ?? model.files[currentFile] ?? "";
+  const edited = Object.keys(drafts).some((path) => drafts[path] !== model.files[path]);
+  const tabs: Array<Tab> = model.readOnly
+    ? ["sliders", "code"]
+    : ["sliders", "code", "versions", "share"];
+
+  return (
+    <main className="bg-surface flex h-dvh flex-col" style={safeAreaStyle(host)}>
+      <header className="border-line flex items-center gap-2 border-b px-3 py-2">
+        <button type="button" className="btn" onClick={back} aria-label="Back to your models">
+          <span aria-hidden="true">←</span>
+          <span className="max-sm:hidden">Models</span>
+        </button>
+        <h1 className="min-w-0 flex-1 truncate font-semibold">
+          {model.title} <span className="text-muted text-sm font-normal">v{model.version}</span>
+        </h1>
+        {model.readOnly ? (
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={busy}
+            onClick={() => void fork()}
+          >
+            Fork
+          </button>
+        ) : (
+          changed && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy}
+              onClick={() => void saveValues()}
+            >
+              <span>
+                Save<span className="max-sm:hidden"> as new version</span>
+              </span>
+            </button>
+          )
+        )}
+        {openStudio && (
+          <button type="button" className="btn max-md:hidden" onClick={openStudio}>
+            Open in FormScript
+          </button>
+        )}
+        {doneButton}
+      </header>
+      {status}
+      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,45fr)_minmax(0,55fr)] sm:grid-cols-[minmax(0,1fr)_22rem] sm:grid-rows-1">
+        <div className="min-h-0">
+          <Viewport3D
+            stlBuffer={stl}
+            compileMs={null}
+            isCompiling={busy || opening !== null}
+            colorScheme={theme}
+            compact={isNarrow()}
+            {...(download && { onDownload: download })}
+          />
+        </div>
+        <section className="border-line flex min-h-0 flex-col border-t sm:border-t-0 sm:border-l">
+          <div role="tablist" className="border-line flex gap-1 overflow-x-auto border-b p-2">
+            {tabs.map((name) => (
+              <button
+                key={name}
+                type="button"
+                role="tab"
+                aria-selected={tab === name}
+                aria-pressed={tab === name}
+                className="btn btn-tool"
+                onClick={() => setTab(name)}
+              >
+                {TAB_LABELS[name]}
+              </button>
+            ))}
+          </div>
+          <div role="tabpanel" className="min-h-0 flex-1 overflow-auto p-3">
+            {tab === "sliders" &&
+              (parameters.length === 0 ? (
+                <p className="text-muted text-sm">
+                  This model has no sliders. Declare a dimension such as{" "}
+                  <code>width = 40; // [10:1:100]</code> to get one.
+                </p>
+              ) : (
+                <>
+                  <ParameterSliders
+                    parameters={parameters}
+                    disabled={busy && !changed}
+                    onChange={live.change}
+                  />
+                  {model.readOnly && changed && (
+                    <p className="text-muted mt-3 text-sm">Fork this model to keep these values.</p>
+                  )}
+                </>
+              ))}
+            {tab === "code" && (
+              <div className="flex h-full min-h-64 flex-col gap-2">
+                <div className="flex items-center gap-2">
+                  {Object.keys(model.files).length > 1 ? (
+                    <label className="min-w-0 flex-1">
+                      <span className="sr-only">File</span>
+                      <select
+                        className="field w-full"
+                        value={currentFile}
+                        onChange={(event) => setFile(event.target.value)}
+                      >
+                        {Object.keys(model.files).map((path) => (
+                          <option key={path} value={path}>
+                            {path}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : (
+                    <span className="label min-w-0 flex-1 truncate">{currentFile}</span>
+                  )}
+                  {!model.readOnly && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={busy || !edited}
+                      onClick={() => void saveCode()}
+                    >
+                      Save
+                    </button>
+                  )}
+                </div>
+                <textarea
+                  aria-label={`Code of ${currentFile}`}
+                  className="field min-h-48 flex-1 resize-none font-mono text-xs leading-relaxed"
+                  spellCheck={false}
+                  readOnly={model.readOnly}
+                  value={source}
+                  onChange={(event) =>
+                    setDrafts((current) => ({ ...current, [currentFile]: event.target.value }))
+                  }
+                />
+              </div>
+            )}
+            {tab === "versions" && (
+              <ol className="divide-line divide-y">
+                {model.versions.map((version) => (
+                  <li key={version.number} className="flex items-start gap-2 py-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm">
+                        <span className="font-semibold">v{version.number}</span>{" "}
+                        {version.message || "No message"}
+                      </p>
+                      <p className="text-muted text-xs">
+                        {version.author} · {ago(version.createdAt)}
+                        {version.check === "failed" && " · did not compile"}
+                      </p>
+                    </div>
+                    {version.number !== model.version && (
+                      <button
+                        type="button"
+                        className="btn shrink-0"
+                        disabled={busy}
+                        onClick={() => void restore(version.number)}
+                      >
+                        Restore
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            )}
+            {tab === "share" && (
+              <ShareSettings
+                key={model.id}
+                current={model.visibility}
+                shareUrl={model.shareUrl}
+                busy={busy}
+                onApply={(visibility) => void share(visibility)}
+              />
+            )}
+          </div>
+        </section>
+      </div>
+    </main>
+  );
+}
+
+interface ShareSettingsProps {
+  current: string;
+  shareUrl: string | null;
+  busy: boolean;
+  onApply: (visibility: Visibility) => void;
+}
+
+/** Who can see the model. Applying is a separate step, so nothing goes public by a stray tap. */
+function ShareSettings({ current, shareUrl, busy, onApply }: ShareSettingsProps) {
+  const [choice, setChoice] = useState<Visibility>(isVisibility(current) ? current : "private");
+  return (
+    <div className="flex flex-col gap-3">
+      <fieldset className="flex flex-col gap-2">
+        <legend className="label mb-1">Who can see it</legend>
+        {VISIBILITIES.map((visibility) => (
+          <label key={visibility} className="flex min-h-11 items-start gap-2">
+            <input
+              type="radio"
+              name="visibility"
+              className="mt-1"
+              checked={choice === visibility}
+              onChange={() => setChoice(visibility)}
+            />
+            <span>
+              <span className="block text-sm font-semibold">
+                {VISIBILITY_LABELS[visibility].name}
+              </span>
+              <span className="text-muted block text-xs">
+                {VISIBILITY_LABELS[visibility].description}
+              </span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      <button
+        type="button"
+        className="btn btn-primary self-start"
+        disabled={busy || choice === current}
+        onClick={() => onApply(choice)}
+      >
+        {choice === "public" ? "Make public" : "Apply"}
+      </button>
+      {shareUrl && (
+        <p className="text-sm">
+          <span className="label block">Share link</span>
+          <span className="font-mono text-xs break-all select-all">{shareUrl}</span>
+        </p>
+      )}
+    </div>
+  );
+}

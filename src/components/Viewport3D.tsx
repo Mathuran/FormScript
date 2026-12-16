@@ -371,6 +371,8 @@ interface Viewport3DProps {
   compact?: boolean;
   /** Change it when the colour tokens change, such as a host's light or dark theme. */
   colorScheme?: string;
+  /** Saves the mesh another way, where a download link cannot, such as inside a chat app. */
+  onDownload?: (stl: ArrayBuffer) => void;
 }
 
 const NO_SELECTIONS: ReadonlyArray<ModelSelection> = [];
@@ -385,6 +387,7 @@ export function Viewport3D({
   tapToTurn = false,
   compact = false,
   colorScheme,
+  onDownload = downloadStl,
 }: Viewport3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const axesRef = useRef<SVGSVGElement>(null);
@@ -616,7 +619,7 @@ export function Viewport3D({
                   type="button"
                   disabled={!stlBuffer}
                   aria-describedby={describedBy}
-                  onClick={() => stlBuffer && downloadStl(stlBuffer)}
+                  onClick={() => stlBuffer && onDownload(stlBuffer)}
                   className="btn"
                 >
                   Download .STL
