@@ -6,5 +6,82 @@
 @import "../styles/tokens.css";
 @import "../styles/base.css";
 @import "../styles/components.css";
+@import "../styles/layout.css";
 
 /* No fixed height: inline, the host sizes the frame to the content. Fullscreen sets h-dvh. */
+
+/*
+ * Inside a chat app the viewer wears the host's colours and fonts. The host sets its style
+ * variables (--color-*, --font-*, --border-radius-*) on <html> and says light or dark in
+ * data-theme. Each token falls back to FormScript's own palette for that theme when the host
+ * sends no variables. Viewport colours stay plain hex: Three.js parses them directly.
+ */
+:root {
+  --bp-surface: var(--color-background-primary, #081b33);
+  --bp-canvas: var(--color-background-secondary, #0b2545);
+  --bp-raised: var(--color-background-tertiary, #133663);
+  --bp-text: var(--color-text-primary, #f4f8fb);
+  --bp-text-muted: var(--color-text-secondary, #c9d8e8);
+  --bp-link: var(--color-text-info, #b0d8ff);
+  --bp-line: var(--color-border-tertiary, rgb(255 255 255 / 0.25));
+  --bp-line-control: var(--color-border-primary, rgb(255 255 255 / 0.45));
+  --bp-danger-text: var(--color-text-danger, #ffc2c2);
+  --bp-radius: var(--border-radius-sm, 2px);
+}
+
+:root[data-theme="light"] {
+  --bp-surface: var(--color-background-primary, #ffffff);
+  --bp-canvas: var(--color-background-secondary, #f3f6fa);
+  --bp-raised: var(--color-background-tertiary, #e8eef5);
+  --bp-text: var(--color-text-primary, #10233d);
+  --bp-text-muted: var(--color-text-secondary, #4a5d75);
+  --bp-link: var(--color-text-info, #1f5fa8);
+  --bp-line: var(--color-border-tertiary, rgb(16 35 61 / 0.15));
+  --bp-line-control: var(--color-border-primary, rgb(16 35 61 / 0.45));
+  --bp-hover: rgb(16 35 61 / 0.06);
+  --bp-press: rgb(16 35 61 / 0.12);
+  --bp-danger-text: var(--color-text-danger, #b42318);
+  --bp-accent: #b7791f;
+  --bp-constraint: #d64545;
+
+  --bp-model: #5b8ec4;
+  --bp-axis-x: #c2410c;
+  --bp-axis-y: #047857;
+  --bp-axis-z: #1d4ed8;
+  --bp-grid-minor: rgb(16 35 61 / 0.05);
+  --bp-grid-major: rgb(16 35 61 / 0.1);
+  --bp-ground-axis: #8ea3bd;
+  --bp-ground-line: #d3dce7;
+}
+
+/* The host's font when it sends one. --font-sans is also a Tailwind theme name, so it is read
+   here rather than inside a --bp token, which would make the two refer to each other. */
+body {
+  font-family: var(--font-sans, var(--bp-font-sans));
+}
+
+/* Hosts ask for 44pt tap targets on touch screens. */
+@media (pointer: coarse) {
+  :root {
+    --bp-target: 2.75rem;
+    --bp-target-primary: 2.75rem;
+  }
+}
+
+@keyframes viewer-skeleton {
+  50% {
+    opacity: 0.5;
+  }
+}
+
+.skeleton {
+  background-color: var(--bp-raised);
+  border-radius: var(--bp-radius);
+  animation: viewer-skeleton 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+  }
+}

@@ -367,6 +367,10 @@ interface Viewport3DProps {
    * scrolls. For views inside a scrolling page, such as a chat.
    */
   tapToTurn?: boolean;
+  /** Leaves out the status bar and its tools, for a small card. */
+  compact?: boolean;
+  /** Change it when the colour tokens change, such as a host's light or dark theme. */
+  colorScheme?: string;
 }
 
 const NO_SELECTIONS: ReadonlyArray<ModelSelection> = [];
@@ -379,6 +383,8 @@ export function Viewport3D({
   isCompiling,
   selecting,
   tapToTurn = false,
+  compact = false,
+  colorScheme,
 }: Viewport3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const axesRef = useRef<SVGSVGElement>(null);
@@ -463,7 +469,7 @@ export function Viewport3D({
 
   useEffect(() => {
     viewportRef.current?.refreshColors();
-  }, [highContrast]);
+  }, [highContrast, colorScheme]);
 
   function finishLasso(lasso: Lasso) {
     try {
@@ -563,61 +569,63 @@ export function Viewport3D({
           </p>
         )}
       </div>
-      <div className="statusbar">
-        <dl className="flex gap-6 font-mono">
-          <div className="flex items-baseline gap-2">
-            <dt className="label">Compile</dt>
-            <dd className={`min-w-[10ch] ${isCompiling ? "text-accent animate-pulse" : ""}`}>
-              {compileLabel(compileMs, isCompiling)}
-            </dd>
+      {!compact && (
+        <div className="statusbar">
+          <dl className="flex gap-6 font-mono">
+            <div className="flex items-baseline gap-2">
+              <dt className="label">Compile</dt>
+              <dd className={`min-w-[10ch] ${isCompiling ? "text-accent animate-pulse" : ""}`}>
+                {compileLabel(compileMs, isCompiling)}
+              </dd>
+            </div>
+            <div className="flex items-baseline gap-2">
+              <dt className="label">Triangles</dt>
+              <dd className="min-w-[6ch]">{triangles?.toLocaleString("en-US") ?? "–"}</dd>
+            </div>
+          </dl>
+          <div className="flex flex-wrap gap-2 sm:ml-auto">
+            <Tooltip label="Show or hide the drafting grid">
+              {(describedBy) => (
+                <button
+                  type="button"
+                  aria-pressed={showGrid}
+                  aria-describedby={describedBy}
+                  onClick={() => setShowGrid((current) => !current)}
+                  className="btn btn-tool"
+                >
+                  Grid
+                </button>
+              )}
+            </Tooltip>
+            <Tooltip label="Show the triangle edges">
+              {(describedBy) => (
+                <button
+                  type="button"
+                  aria-pressed={wireframe}
+                  aria-describedby={describedBy}
+                  onClick={() => setWireframe((current) => !current)}
+                  className="btn btn-tool"
+                >
+                  Wireframe
+                </button>
+              )}
+            </Tooltip>
+            <Tooltip label="Save the model for 3D printing" align="end">
+              {(describedBy) => (
+                <button
+                  type="button"
+                  disabled={!stlBuffer}
+                  aria-describedby={describedBy}
+                  onClick={() => stlBuffer && downloadStl(stlBuffer)}
+                  className="btn"
+                >
+                  Download .STL
+                </button>
+              )}
+            </Tooltip>
           </div>
-          <div className="flex items-baseline gap-2">
-            <dt className="label">Triangles</dt>
-            <dd className="min-w-[6ch]">{triangles?.toLocaleString("en-US") ?? "–"}</dd>
-          </div>
-        </dl>
-        <div className="flex flex-wrap gap-2 sm:ml-auto">
-          <Tooltip label="Show or hide the drafting grid">
-            {(describedBy) => (
-              <button
-                type="button"
-                aria-pressed={showGrid}
-                aria-describedby={describedBy}
-                onClick={() => setShowGrid((current) => !current)}
-                className="btn btn-tool"
-              >
-                Grid
-              </button>
-            )}
-          </Tooltip>
-          <Tooltip label="Show the triangle edges">
-            {(describedBy) => (
-              <button
-                type="button"
-                aria-pressed={wireframe}
-                aria-describedby={describedBy}
-                onClick={() => setWireframe((current) => !current)}
-                className="btn btn-tool"
-              >
-                Wireframe
-              </button>
-            )}
-          </Tooltip>
-          <Tooltip label="Save the model for 3D printing" align="end">
-            {(describedBy) => (
-              <button
-                type="button"
-                disabled={!stlBuffer}
-                aria-describedby={describedBy}
-                onClick={() => stlBuffer && downloadStl(stlBuffer)}
-                className="btn"
-              >
-                Download .STL
-              </button>
-            )}
-          </Tooltip>
         </div>
-      </div>
+      )}
     </div>
   );
 }
