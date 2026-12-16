@@ -22,6 +22,13 @@
       "when": 1797050276236,
       "tag": "20261212043756_add_ai_usage",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1797389993230,
+      "tag": "20261216025953_add_server_compile",
+      "breakpoints": true
     }
   ]
 }

@@ -21,6 +21,7 @@
     "db:seed": "node --experimental-strip-types scripts/seed-account.ts"
   },
   "dependencies": {
+    "@cloudflare/sandbox": "1.0.3",
     "@fontsource/ibm-plex-mono": "^5.3.2",
     "@fontsource/ibm-plex-sans": "^5.3.1",
     "@tanstack/react-router": "^1.171.0",

@@ -1,0 +1,103 @@
+/**
+ * The contract every modeling-language kernel meets. Safe to import from the browser: it holds
+ * types and limits only.
+ */
+
+export type KernelLanguage = "openscad";
+
+/** Camera angles a render can ask for. */
+export const VIEW_NAMES = ["iso", "front", "top", "right"] as const;
+export type ViewName = (typeof VIEW_NAMES)[number];
+
+export const MAX_FILES = 20;
+export const MAX_FILE_LENGTH = 60_000;
+export const MAX_VIEWS = 4;
+export const MIN_IMAGE_SIZE = 128;
+export const MAX_IMAGE_SIZE = 1024;
+/** Wall-clock limit for one compile, renders included. */
+export const COMPILE_TIMEOUT_MS = 60_000;
+
+export interface KernelRequest {
+  language: KernelLanguage;
+  /** Relative paths such as `main.scad` or `lib/gears.scad`, mapped to their source. */
+  files: Record<string, string>;
+  /** The file to compile. Must be a key of `files`. */
+  entry: string;
+  /** Pictures to render after a successful compile. Empty for a check. */
+  views: Array<ViewName>;
+  /** Width and height of each picture, in pixels. */
+  imageSize: number;
+}
+
+export interface Diagnostic {
+  severity: "error" | "warning";
+  message: string;
+  /** As given in `files`. Absent when the compiler names no file. */
+  file?: string;
+  /** 1-based. */
+  line?: number;
+}
+
+/** Millimetres. */
+export interface Point3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface GeometryStats {
+  boundingBox: { min: Point3; max: Point3; size: Point3 };
+  /** Cubic millimetres. */
+  volume: number;
+  triangles: number;
+  /** True when the mesh is closed and every edge joins exactly two faces. */
+  manifold: boolean;
+}
+
+export interface RenderedView {
+  view: ViewName;
+  png: ArrayBuffer;
+}
+
+/** Why a compile could not run at all, as opposed to the source being wrong. */
+export type KernelRefusal =
+  "busy" | "rate_limited" | "budget_exhausted" | "timeout" | "crashed" | "unavailable";
+
+export type KernelResult =
+  | {
+      ok: true;
+      /** Binary STL. */
+      stl: ArrayBuffer;
+      stats: GeometryStats;
+      /** Warnings only, since the compile succeeded. */
+      diagnostics: Array<Diagnostic>;
+      /** Lines the source printed with echo(). */
+      echoes: Array<string>;
+      views: Array<RenderedView>;
+      compileMs: number;
+    }
+  /** The source is at fault: fixing the code can fix this. */
+  | { ok: false; reason: "source"; diagnostics: Array<Diagnostic>; log: string; compileMs: number }
+  | { ok: false; reason: KernelRefusal; message: string };
+
+/** Paths are kept simple so they mean the same thing in every kernel and on every disk. */
+const FILE_PATH = /^(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.scad$/;
+
+/** Returns why a set of files cannot be compiled, or null if it can. */
+export function checkFiles(files: Record<string, string>, entry: string): string | null {
+  const paths = Object.keys(files);
+  if (paths.length === 0) return "Expected at least one file.";
+  if (paths.length > MAX_FILES) return `Expected at most ${MAX_FILES} files.`;
+  for (const path of paths) {
+    if (!FILE_PATH.test(path) || path.length > 200) {
+      return `"${path}" is not a valid file name. Use letters, digits, dashes and folders, ending in .scad.`;
+    }
+    const source = files[path];
+    if (typeof source !== "string") return `Expected the source of "${path}" as text.`;
+    if (source.length > MAX_FILE_LENGTH) {
+      return `"${path}" is longer than ${MAX_FILE_LENGTH} characters.`;
+    }
+  }
+  if (!(entry in files)) return `The entry file "${entry}" is not one of the files.`;
+  return null;
+}
