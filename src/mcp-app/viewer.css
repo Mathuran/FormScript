@@ -7,8 +7,4 @@
 @import "../styles/base.css";
 @import "../styles/components.css";
 
-html,
-body,
-#root {
-  height: 100%;
-}
+/* No fixed height: inline, the host sizes the frame to the content. Fullscreen sets h-dvh. */

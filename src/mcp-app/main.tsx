@@ -6,10 +6,15 @@ import { Viewport3D } from "../components/Viewport3D";
 import { isViewerModel } from "../lib/viewer";
 import "./viewer.css";
 import type { ViewerModel } from "../lib/viewer";
+import type { McpUiHostContext } from "@modelcontextprotocol/ext-apps";
 
 const PREVIEW_DEBOUNCE_MS = 350;
 
-const app = new App({ name: "FormScript viewer", version: "1.0.0" });
+// Inline in the conversation by default; the view asks for fullscreen when the user wants room.
+const app = new App(
+  { name: "FormScript viewer", version: "1.0.0" },
+  { availableDisplayModes: ["inline", "fullscreen"] },
+);
 
 /** Structured content from a tool result, if it describes a model. */
 function modelFrom(result: { structuredContent?: unknown }): ViewerModel | null {
@@ -33,6 +38,7 @@ function Viewer() {
   const [note, setNote] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const latest = useRef(0);
+  const [host, setHost] = useState<McpUiHostContext>({});
 
   const show = useCallback(async (next: ViewerModel, keepValues: boolean) => {
     setModel(next);
@@ -51,7 +57,11 @@ function Viewer() {
       const next = modelFrom(result);
       if (next) void show(next, false);
     };
-    void app.connect().catch(() => setNote("Could not connect to the chat app."));
+    app.onhostcontextchanged = (update) => setHost((current) => ({ ...current, ...update }));
+    void app
+      .connect()
+      .then(() => setHost(app.getHostContext() ?? {}))
+      .catch(() => setNote("Could not connect to the chat app."));
   }, [show]);
 
   function change(name: string, value: number) {
@@ -114,6 +124,19 @@ function Viewer() {
     }
   }
 
+  const fullscreen = host.displayMode === "fullscreen";
+  const canFullscreen = host.availableDisplayModes?.includes("fullscreen") ?? false;
+  const insets = fullscreen ? host.safeAreaInsets : undefined;
+
+  async function toggleFullscreen() {
+    try {
+      const result = await app.requestDisplayMode({ mode: fullscreen ? "inline" : "fullscreen" });
+      setHost((current) => ({ ...current, displayMode: result.mode }));
+    } catch {
+      setNote("This app cannot show the viewer full screen.");
+    }
+  }
+
   if (!model) {
     return <p className="text-muted p-4 text-sm">Waiting for a model…</p>;
   }
@@ -124,9 +147,33 @@ function Viewer() {
   }));
   const changed = Object.keys(values).length > 0;
 
+  const sliders = (
+    <>
+      {note && (
+        <p role="status" className="alert mb-3 text-sm">
+          {note}
+        </p>
+      )}
+      <ParameterSliders parameters={parameters} disabled={busy && !changed} onChange={change} />
+      {model.readOnly && changed && (
+        <p className="text-muted mt-3 text-sm">Fork this model to keep these values.</p>
+      )}
+    </>
+  );
+
   return (
-    <main className="bg-surface flex h-full flex-col">
-      <header className="border-line flex flex-wrap items-center gap-3 border-b px-3 py-2">
+    <main
+      className={`bg-surface flex flex-col ${fullscreen ? "h-dvh" : ""}`}
+      style={
+        insets && {
+          paddingTop: insets.top,
+          paddingRight: insets.right,
+          paddingBottom: insets.bottom,
+          paddingLeft: insets.left,
+        }
+      }
+    >
+      <header className="border-line flex items-center gap-2 border-b px-3 py-2">
         <h1 className="min-w-0 flex-1 truncate font-semibold">
           {model.title} <span className="text-muted text-sm font-normal">v{model.version}</span>
         </h1>
@@ -137,7 +184,7 @@ function Viewer() {
             disabled={busy}
             onClick={() => void save()}
           >
-            Save as new version
+            Save<span className="max-sm:hidden"> as new version</span>
           </button>
         )}
         {model.studioUrl && (
@@ -146,26 +193,46 @@ function Viewer() {
             className="btn"
             onClick={() => void app.openLink({ url: model.studioUrl ?? "" })}
           >
-            Open in FormScript
+            Open<span className="max-sm:hidden"> in FormScript</span>
+          </button>
+        )}
+        {canFullscreen && (
+          <button type="button" className="btn" onClick={() => void toggleFullscreen()}>
+            {fullscreen ? "Done" : "Expand"}
           </button>
         )}
       </header>
-      <div className="grid min-h-0 flex-1 sm:grid-cols-[minmax(0,1fr)_16rem]">
-        <div className="min-h-72">
-          <Viewport3D stlBuffer={stl} compileMs={null} isCompiling={busy} />
+      {fullscreen ? (
+        <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1fr)_18rem] sm:grid-rows-1">
+          <div className="min-h-0">
+            <Viewport3D stlBuffer={stl} compileMs={null} isCompiling={busy} />
+          </div>
+          <div className="border-line max-h-[40dvh] overflow-auto border-t p-3 sm:max-h-none sm:border-t-0 sm:border-l">
+            {sliders}
+          </div>
         </div>
-        <div className="border-line overflow-auto border-t p-3 sm:border-t-0 sm:border-l">
-          {note && (
-            <p role="status" className="alert mb-3 text-sm">
-              {note}
-            </p>
-          )}
-          <ParameterSliders parameters={parameters} disabled={busy && !changed} onChange={change} />
-          {model.readOnly && changed && (
-            <p className="text-muted mt-3 text-sm">Fork this model to keep these values.</p>
-          )}
+      ) : (
+        // Inline, the card has a fixed height and its own size, and touches scroll the chat
+        // until the user taps the view.
+        <div className="grid sm:grid-cols-[minmax(0,1fr)_16rem]">
+          <div className="h-72 sm:h-96">
+            <Viewport3D stlBuffer={stl} compileMs={null} isCompiling={busy} tapToTurn />
+          </div>
+          <details
+            className="accordion border-line border-t sm:border-t-0 sm:border-l"
+            open={parameters.length > 0 && parameters.length <= 4}
+          >
+            <summary>
+              <h2 className="label">
+                {parameters.length === 0
+                  ? "No sliders"
+                  : `${parameters.length} slider${parameters.length === 1 ? "" : "s"}`}
+              </h2>
+            </summary>
+            <div className="accordion-body max-h-80 overflow-auto">{sliders}</div>
+          </details>
         </div>
-      </div>
+      )}
     </main>
   );
 }
