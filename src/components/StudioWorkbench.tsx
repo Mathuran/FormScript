@@ -318,7 +318,7 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
         hasUnsavedChanges={hasUnsavedChanges}
         actions={
           <div className="flex items-center gap-2">
-            <p role="status" className="label">
+            <p role="status" className="label max-sm:sr-only">
               {isDirty ? "Unsaved changes" : "Saved"}
             </p>
             {!isDirty && <ServerCheckStatus check={serverCheck} />}

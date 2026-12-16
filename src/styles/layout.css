@@ -47,6 +47,24 @@
     }
   }
 
+  /* Phones: the prompt sits at the bottom, in thumb reach, under the model and its sliders. */
+  @media (max-width: 39.99rem) {
+    .studio {
+      grid-template-rows: auto minmax(0, 1.4fr) minmax(0, 1fr) auto;
+      grid-template-areas:
+        "header"
+        "viewport"
+        "inspector"
+        "prompt";
+    }
+
+    .studio-prompt {
+      border-top: var(--bp-border);
+      border-bottom: 0;
+      padding-bottom: max(var(--bp-space-3), env(safe-area-inset-bottom));
+    }
+  }
+
   .studio-header {
     grid-area: header;
   }
@@ -72,6 +90,38 @@
       border-top: 0;
       border-left: var(--bp-border);
     }
+  }
+
+  /* The phone header's account menu, dropped down over the page. */
+  /* On the title row, at its right end; the page's own actions wrap below. */
+  .header-menu {
+    position: relative;
+    order: 1;
+    margin-left: auto;
+  }
+
+  .header-menu > summary {
+    list-style: none;
+  }
+
+  .header-menu > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .header-menu-panel {
+    position: absolute;
+    top: calc(100% + var(--bp-space-1));
+    right: 0;
+    z-index: var(--bp-z-tooltip);
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--bp-space-2);
+    width: min(16rem, calc(100vw - 2rem));
+    padding: var(--bp-space-3);
+    border: var(--bp-border);
+    border-radius: var(--bp-radius);
+    background: var(--bp-surface);
   }
 
   /* News of a version saved elsewhere. Floats over the viewport so the grid keeps its shape. */
