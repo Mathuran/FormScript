@@ -79,7 +79,11 @@ function Consent() {
               </ul>
               <p className="text-muted text-sm">
                 Its changes show up in each model's history under its name. You can restore any
-                earlier version.
+                earlier version, and disconnect the app in Settings. See the{" "}
+                <a href="/privacy" className="link" target="_blank" rel="noreferrer">
+                  privacy policy
+                </a>
+                .
               </p>
               <p role="alert" className="alert">
                 {error}

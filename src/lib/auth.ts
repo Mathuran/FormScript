@@ -5,6 +5,7 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { jwt } from "better-auth/plugins";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
+import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "../db/schema";
 import { fetchClientMetadata } from "./client-metadata-fetch";
@@ -26,6 +27,22 @@ export function createAuth(env: Env) {
     baseURL: env.BETTER_AUTH_URL,
     database: drizzleAdapter(drizzle(env.DB, { schema }), { provider: "sqlite", schema }),
     emailAndPassword: { enabled: true },
+    user: {
+      // From Settings, with the password. The database cascades to models, versions, keys,
+      // tokens and usage; gallery thumbnails live in R2, so they are removed here first.
+      deleteUser: {
+        enabled: true,
+        beforeDelete: async ({ id }) => {
+          const models = await drizzle(env.DB)
+            .select({ id: schema.cadModels.id })
+            .from(schema.cadModels)
+            .where(eq(schema.cadModels.userId, id));
+          if (models.length > 0) {
+            await env.EXPORTS.delete(models.map((model) => `thumbnails/${model.id}.png`));
+          }
+        },
+      },
+    },
     // Counted per client IP and path. Sign-in and sign-up allow 3 attempts per 10 seconds
     // (Better Auth's built-in rule). Enabled in development too, so it behaves like production.
     rateLimit: { enabled: true, storage: "database" },

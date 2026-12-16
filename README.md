@@ -217,6 +217,27 @@ Building the image behind a proxy that intercepts TLS needs its CA for pip, pass
 that is not kept in the image:
 `docker build --secret id=pip-ca,src=/path/to/ca.pem containers/kernel`.
 
+### Ready for app directories
+
+The Claude Connectors Directory and the ChatGPT app directory both list remote MCP servers like
+this one. What they check for is in place:
+
+- Every tool has a title and all four hints (`readOnlyHint`, `destructiveHint`, `idempotentHint`,
+  `openWorldHint`), set in [annotations.ts](src/server/mcp/annotations.ts). No tool is
+  destructive, because edits add versions that `revert` can undo; `share_model` is open-world
+  because it can publish a model.
+- Public pages: [/docs](src/routes/docs.tsx) (setup, example prompts, tools, limits) and
+  [/privacy](src/routes/privacy.tsx). The consent page links the privacy policy.
+- Users can delete their account in Settings, which removes every model, version, key and
+  connection (D1 cascades, and gallery pictures are removed from R2).
+- The MCP server reports its website and icon, and the site has an icon set and a web app manifest
+  in `public/`.
+- `SUPPORT_EMAIL` (required, like the other secrets) is the contact shown on both pages.
+
+Submitting itself needs the owner's accounts: a reviewer test account with sample models, an
+OpenAI-verified organization for ChatGPT, and 3 to 5 screenshots of the 3D viewer for Claude's MCP
+App carousel.
+
 ### Sharing and forking
 
 Each model is private (owner and the owner's agents), unlisted (anyone with its link) or public
@@ -274,6 +295,7 @@ Fill in `.dev.vars`:
 | `BETTER_AUTH_SECRET` | Output of `openssl rand -base64 32`               |
 | `BETTER_AUTH_URL`    | `http://localhost:5173`                           |
 | `OPENROUTER_API_KEY` | A key from [openrouter.ai](https://openrouter.ai) |
+| `SUPPORT_EMAIL`      | Contact address shown on /privacy and /docs       |
 
 Without a valid OpenRouter key, everything except AI generation still works.
 
