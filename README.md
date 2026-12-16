@@ -168,10 +168,16 @@ The view lives in [src/mcp-app](src/mcp-app) and is built into one inline HTML f
 Worker as `src/server/mcp/viewer.gen.ts`. Run `pnpm build:viewer` after changing it or the
 components it uses.
 
-On phones the viewer follows the host: inline it is a fixed-height card whose 3D view ignores touches
-until tapped ("Tap to turn"), so the chat still scrolls past it, and its sliders fold away when there
-are more than four. "Expand" asks the host for fullscreen, where the view fills the screen inside the
-host's safe-area insets with the sliders below it. The Studio's viewport is unchanged.
+The viewer follows the hosts' design rules. Inline it is a card that sizes to its content with two
+actions, "Open in FormScript" and "Adjust" (or "Expand" for a model without sliders), and no
+scrolling of its own; the sliders, the Grid, Wireframe and Download tools and "Save as new version"
+live in fullscreen, inside the host's safe-area insets. Hosts without fullscreen get the sliders in
+the card. It takes the host's light or dark theme, colours and fonts from the host context
+(`applyHostStyleVariables`), falling back to FormScript's own light and dark palettes, shows a
+skeleton until the model arrives, and uses 44px tap targets on touch screens. On phones the 3D view
+ignores touches until tapped ("Tap to turn"), so the chat still scrolls past it. In ChatGPT,
+unsaved slider values are kept with `window.openai.setWidgetState`. The Studio's viewport is
+unchanged.
 
 ### CLI, API keys and connected agents
 
