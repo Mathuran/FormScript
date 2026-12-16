@@ -228,6 +228,36 @@ export function registerViewer(
 
   registerAppTool(
     server,
+    "workspace_head",
+    {
+      title: "Check a model for new versions",
+      description:
+        "The newest version of a model and who saved it, so the workspace can follow edits.",
+      inputSchema: z.object({ model_id: z.string() }),
+      annotations: READ_ONLY,
+      _meta: { ui: { resourceUri: WORKSPACE_URI, visibility: ["app"] } },
+    },
+    async ({ model_id }) => {
+      const model = await findVisible(model_id);
+      if (!model) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: "No model you can see matches that." }],
+        };
+      }
+      const isOwner = model.userId === actor.userId;
+      const [head] = isOwner ? await listVersions(env.DB, model.id, 1) : [];
+      return {
+        content: [{ type: "text", text: `Version ${model.headVersion}.` }],
+        structuredContent: {
+          head: { version: model.headVersion, author: head?.author.label ?? null },
+        },
+      };
+    },
+  );
+
+  registerAppTool(
+    server,
     "workspace_model",
     {
       title: "Open a model in the workspace",

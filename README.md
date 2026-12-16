@@ -195,6 +195,15 @@ and `workspace_model`. Calls from the view do not prompt the user. When a model 
 tells the agent which one through `updateModelContext`. Downloads go through the host's
 `downloadFile`, since the sandbox blocks download links.
 
+While the workspace is open it works with the agent live. It offers app tools, registered in the view
+with `onlisttools`/`oncalltool`: `get_workspace_view`, `open_model_in_workspace`,
+`show_workspace_panel` and `try_slider_values` (previews without saving; the user saves). Their
+definitions never change, so an "Always allow" the user saves keeps holding. The view also follows
+versions saved elsewhere, by the agent, the Studio or the CLI: it checks `workspace_head` every 4
+seconds while visible (every 15 after two quiet minutes) and reloads, or, when the user has unsaved
+slider values or code, offers "Load it" instead of replacing their work. Polling goes through the
+host's tool calls because the sandboxed view has no session cookie for the Studio's WebSocket.
+
 ### CLI, API keys and connected agents
 
 Coding agents work best with files, so `/api/v1` is a small HTTP API over the same workspace and

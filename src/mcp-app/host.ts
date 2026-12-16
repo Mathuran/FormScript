@@ -11,9 +11,65 @@ import type { McpUiHostContext } from "@modelcontextprotocol/ext-apps";
  * fullscreen when the user wants room.
  */
 export const app = new App(
-  { name: "FormScript", version: "1.1.0" },
-  { availableDisplayModes: ["inline", "fullscreen"] },
+  { name: "FormScript", version: "1.2.0" },
+  // The workspace offers tools to the agent (app tools), so it can act on what is on screen.
+  { availableDisplayModes: ["inline", "fullscreen"], tools: { listChanged: true } },
 );
+
+type ToolDefinition = Awaited<ReturnType<NonNullable<App["onlisttools"]>>>["tools"][number];
+
+/** A tool this view offers the agent while it is open. Its answer is text for the agent. */
+export interface AppTool {
+  name: string;
+  title: string;
+  description: string;
+  inputSchema: ToolDefinition["inputSchema"];
+  run: (args: Record<string, unknown>) => Promise<string>;
+}
+
+let appTools: ReadonlyArray<AppTool> = [];
+let connected = false;
+
+/**
+ * Sets the tools the open view offers. Keep each definition the same between calls: hosts ask
+ * the user to approve a tool again when its definition changes.
+ */
+export function setAppTools(tools: ReadonlyArray<AppTool>) {
+  appTools = tools;
+  if (connected) app.sendToolListChanged().catch(() => undefined);
+}
+
+app.onlisttools = () =>
+  Promise.resolve({
+    tools: appTools.map(({ name, title, description, inputSchema }) => ({
+      name,
+      title,
+      description,
+      inputSchema,
+    })),
+  });
+
+app.oncalltool = async ({ name, arguments: args }) => {
+  const tool = appTools.find((candidate) => candidate.name === name);
+  if (!tool) {
+    return {
+      isError: true,
+      content: [{ type: "text", text: `${name} is not available in this view right now.` }],
+    };
+  }
+  try {
+    return { content: [{ type: "text", text: await tool.run(args ?? {}) }] };
+  } catch (error) {
+    const text = error instanceof Error ? error.message : "That did not work.";
+    return { isError: true, content: [{ type: "text", text }] };
+  }
+};
+
+/** Connects to the host. App tools set before this are listed on connect. */
+export async function connect() {
+  await app.connect();
+  connected = true;
+}
 
 export type Theme = "light" | "dark";
 
