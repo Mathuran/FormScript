@@ -179,6 +179,22 @@ ignores touches until tapped ("Tap to turn"), so the chat still scrolls past it.
 unsaved slider values are kept with `window.openai.setWidgetState`. The Studio's viewport is
 unchanged.
 
+### Workspace app in the chat
+
+`open_workspace` opens the whole workspace as an MCP App (`ui://formscript/workspace.html`, the same
+page as the viewer): the user's library, and for each model its 3D view, sliders, code, versions and
+sharing, with New model and Fork. Inline it is a short card that leads into fullscreen; Claude opens
+it beside the chat (`preferredDisplayMode: "fullscreen"`). The tool carries a global entry point
+(`_meta["openai/ui"].entrypoints`), so Claude can list FormScript on its Artifacts page for people
+to open and pin without asking, once the connector is Verified or added as a custom connector. All
+inputs are optional so it opens with `{}`.
+
+The view does its work with the server's own tools (`edit_file`, `set_params`, `revert`,
+`share_model`, `fork_model`, `create_model`) plus two that only views can call, `workspace_library`
+and `workspace_model`. Calls from the view do not prompt the user. When a model is open the view
+tells the agent which one through `updateModelContext`. Downloads go through the host's
+`downloadFile`, since the sandbox blocks download links.
+
 ### CLI, API keys and connected agents
 
 Coding agents work best with files, so `/api/v1` is a small HTTP API over the same workspace and
