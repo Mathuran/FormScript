@@ -1,0 +1,185 @@
+import {
+  RESOURCE_MIME_TYPE,
+  registerAppResource,
+  registerAppTool,
+} from "@modelcontextprotocol/ext-apps/server";
+import { env } from "cloudflare:workers";
+import * as z from "zod";
+import { parseScadParameters, updateScadParameter } from "../../lib/scad-params";
+import { VIEWER_URI } from "../../lib/viewer";
+import { storeExport } from "../exports";
+import { compileOnServer } from "../kernel";
+import { workspace } from "../workspace";
+import { readFiles } from "../workspace/versions";
+import { VIEWER_HTML } from "./viewer.gen";
+import type { KernelResult } from "../../lib/kernel";
+import type { ViewerModel } from "../../lib/viewer";
+import type { ModelRow } from "../sharing";
+import type { Actor } from "../workspace";
+import type { McpServer } from "@modelcontextprotocol/server";
+
+function problemOf(result: KernelResult | undefined) {
+  if (!result) return "This model has no versions yet.";
+  if (result.ok) return null;
+  if (result.reason === "source") {
+    const first = result.diagnostics.find((diagnostic) => diagnostic.severity === "error");
+    const where = first?.file ? `${first.file}${first.line ? `:${first.line}` : ""}: ` : "";
+    return `Does not compile. ${where}${first?.message ?? ""}`.trim();
+  }
+  return result.message;
+}
+
+async function viewerModel(
+  model: ModelRow,
+  actor: Actor,
+  version: number,
+  parameters: ViewerModel["parameters"],
+  result: KernelResult | undefined,
+): Promise<ViewerModel> {
+  const stl = result?.ok ? await storeExport(result.stl, model.title, version) : null;
+  const isOwner = model.userId === actor.userId;
+  const base = env.BETTER_AUTH_URL;
+  return {
+    id: model.id,
+    title: model.title,
+    version,
+    readOnly: !isOwner,
+    parameters,
+    stlUrl: stl?.url ?? null,
+    problem: problemOf(result),
+    studioUrl: isOwner
+      ? new URL(`/studio/${model.id}`, base).href
+      : model.shareSlug
+        ? new URL(`/m/${model.shareSlug}`, base).href
+        : null,
+  };
+}
+
+/**
+ * The MCP App: an interactive 3D view with sliders that hosts such as Claude and ChatGPT show
+ * inline. show_model opens it; preview_params is called by the view itself as sliders move.
+ */
+export function registerViewer(
+  server: McpServer,
+  actor: Actor,
+  findVisible: (ref: string) => Promise<ModelRow | null>,
+) {
+  const origin = new URL(env.BETTER_AUTH_URL).origin;
+
+  registerAppResource(
+    server,
+    "FormScript 3D viewer",
+    VIEWER_URI,
+    { description: "An interactive 3D view of a model with its parameter sliders." },
+    () => ({
+      contents: [
+        {
+          uri: VIEWER_URI,
+          mimeType: RESOURCE_MIME_TYPE,
+          text: VIEWER_HTML,
+          // The view downloads meshes from signed links on this server, and nothing else.
+          _meta: { ui: { csp: { connectDomains: [origin] }, prefersBorder: true } },
+        },
+      ],
+    }),
+  );
+
+  registerAppTool(
+    server,
+    "show_model",
+    {
+      title: "Show a model in 3D",
+      description:
+        "Shows a model as an interactive 3D view with its parameter sliders, in hosts that support MCP Apps. The user can turn the model and try slider values; you are told what they try, and they can save values as a new version.",
+      inputSchema: z.object({
+        model_id: z
+          .string()
+          .describe(
+            "One of the user's model ids, or a share link to anyone's unlisted or public model.",
+          ),
+      }),
+      annotations: { readOnlyHint: true },
+      _meta: { ui: { resourceUri: VIEWER_URI } },
+    },
+    async ({ model_id }) => {
+      const model = await findVisible(model_id);
+      if (!model) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: "No model you can see matches that." }],
+        };
+      }
+      const compiled = await workspace(model.id).compileHead(model.id, actor.userId, {
+        views: [],
+        imageSize: 512,
+        wait: true,
+      });
+      const files = await readFiles(env.DB, model.id);
+      const parameters = parseScadParameters(files[model.entryFile] ?? "");
+      const view = await viewerModel(
+        model,
+        actor,
+        compiled?.version ?? model.headVersion,
+        parameters,
+        compiled?.result,
+      );
+      const summary = view.problem
+        ? `Showing ${model.title} v${view.version}. ${view.problem}`
+        : `Showing ${model.title} v${view.version} in the 3D viewer with ${parameters.length} sliders.`;
+      return {
+        content: [{ type: "text", text: summary }],
+        structuredContent: { model: view },
+      };
+    },
+  );
+
+  registerAppTool(
+    server,
+    "preview_params",
+    {
+      title: "Preview parameter values",
+      description:
+        "Compiles a model with different Customizer values without saving, for the 3D viewer.",
+      inputSchema: z.object({
+        model_id: z.string(),
+        values: z.record(z.string(), z.number()),
+      }),
+      annotations: { readOnlyHint: true },
+      // Only the view calls this; the agent uses set_params to save values.
+      _meta: { ui: { resourceUri: VIEWER_URI, visibility: ["app"] } },
+    },
+    async ({ model_id, values }) => {
+      const model = await findVisible(model_id);
+      if (!model) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: "No model you can see matches that." }],
+        };
+      }
+      const files = await readFiles(env.DB, model.id);
+      let source = files[model.entryFile] ?? "";
+      const known = new Set(parseScadParameters(source).map((parameter) => parameter.name));
+      for (const [name, value] of Object.entries(values)) {
+        if (known.has(name)) source = updateScadParameter(source, name, value);
+      }
+      const result = await compileOnServer(actor.userId, model.id, {
+        language: "openscad",
+        files: { ...files, [model.entryFile]: source },
+        entry: model.entryFile,
+        views: [],
+        imageSize: 512,
+      });
+      const view = await viewerModel(
+        model,
+        actor,
+        model.headVersion,
+        parseScadParameters(source),
+        result,
+      );
+      return {
+        content: [{ type: "text", text: view.problem ?? "Preview ready." }],
+        structuredContent: { model: view },
+      };
+    },
+  );
+}

@@ -14,6 +14,7 @@ import { MAX_TITLE_LENGTH } from "../models";
 import { findReadable, forkReadable, searchGallery, setVisibility, shareUrl } from "../sharing";
 import { createModel, revert, workspace } from "../workspace";
 import { getHead, getVersion, listVersions, readFiles } from "../workspace/versions";
+import { registerViewer } from "./viewer";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import type { KernelResult, ViewName } from "../../lib/kernel";
 import type { Actor, WriteResult } from "../workspace";
@@ -26,7 +27,7 @@ const INSTRUCTIONS = `FormScript is a parametric CAD workspace. Models are OpenS
 
 Workflow: list_models or create_model, read_file, then edit_file. Every edit makes a new version, compiles it, and returns errors with line numbers, geometry stats and a preview picture, so you rarely need to ask for feedback separately. Use render for close-ups from other angles, set_params to change Customizer values without touching code, and history, diff_versions and revert to compare or undo. The owner can watch your edits live in the FormScript Studio.
 
-Other people's unlisted and public models are read-only: read_file, render, inspect and export work on them by share link, and fork_model copies one into the user's account to edit. search_gallery finds public models; share_model sets who can see one of the user's models.
+Other people's unlisted and public models are read-only: read_file, render, inspect and export work on them by share link, and fork_model copies one into the user's account to edit. search_gallery finds public models; share_model sets who can see one of the user's models. In hosts that show MCP Apps, show_model opens an interactive 3D view with sliders; prefer it to render when the user wants to look at or tune a model.
 
 Declare primary dimensions as top-level variables with Customizer ranges, such as \`width = 40; // [10:1:100]\`, so people can adjust them with sliders. No libraries are installed, and text() has no fonts.`;
 
@@ -546,6 +547,8 @@ export function createFormScriptServer(actor: Actor) {
       return { content: [json({ version: compiled.version, ...link })] };
     },
   );
+
+  registerViewer(server, actor, findVisible);
 
   return server;
 }

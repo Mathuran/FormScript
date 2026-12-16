@@ -17,6 +17,8 @@ export const Route = createFileRoute("/api/exports/$exportId")({
         const headers = new Headers();
         result.writeHttpMetadata(headers);
         headers.set("Cache-Control", "private, no-store");
+        // The chat 3D viewer fetches meshes from its sandboxed frame. The link is the credential.
+        headers.set("Access-Control-Allow-Origin", "*");
         return new Response(result.body, { headers });
       },
     },

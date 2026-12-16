@@ -7,3 +7,5 @@ pnpm-lock.yaml
 src/routeTree.gen.ts
 worker-configuration.d.ts
 drizzle
+src/server/mcp/viewer.gen.ts
+.viewer-build
