@@ -18,9 +18,11 @@ import { VersionHistory } from "./VersionHistory";
 import { ParameterSliders } from "./ParameterSliders";
 import { PromptBar } from "./PromptBar";
 import { ServerCheckAlert, ServerCheckStatus } from "./ServerCheck";
+import { ShareSettings } from "./ShareSettings";
 import { useErrorToast } from "./toast";
 import { Viewport3D } from "./Viewport3D";
 import type { ModelSelection } from "../lib/selection";
+import type { Visibility } from "../lib/sharing";
 import type { GeneratedModel } from "../server/ai-cad";
 import type { LiveMessage, ModelCheck, VersionSummary } from "../lib/workspace";
 import type { NewSelection } from "./Viewport3D";
@@ -42,6 +44,10 @@ export interface WorkbenchModel {
   /** More than one file means an agent split the model; the Studio edits the entry file. */
   fileCount?: number;
   entryFile?: string;
+  visibility?: Visibility;
+  shareUrl?: string | null;
+  /** The model this one was forked from, with its share slug if the user may still open it. */
+  forkedFrom?: { title: string; shareSlug: string | null; id: string } | null;
 }
 
 /** A version someone else saved while this tab had unsaved changes. */
@@ -407,6 +413,42 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
             />
           </div>
         </details>
+        {id !== undefined && (
+          <details className="accordion">
+            <summary>
+              <h2 className="label">Share</h2>
+            </summary>
+            <div className="accordion-body">
+              <ShareSettings
+                modelId={id}
+                visibility={model.visibility ?? "private"}
+                shareUrl={model.shareUrl ?? null}
+              />
+              {model.forkedFrom && (
+                <p className="text-muted mt-3 text-sm">
+                  Forked from{" "}
+                  {model.forkedFrom.shareSlug ? (
+                    <Link
+                      to="/m/$slug"
+                      params={{ slug: model.forkedFrom.shareSlug }}
+                      className="link"
+                    >
+                      {model.forkedFrom.title}
+                    </Link>
+                  ) : (
+                    <Link
+                      to="/studio/$modelId"
+                      params={{ modelId: model.forkedFrom.id }}
+                      className="link"
+                    >
+                      {model.forkedFrom.title}
+                    </Link>
+                  )}
+                </p>
+              )}
+            </div>
+          </details>
+        )}
         {id !== undefined && (
           <details className="accordion">
             <summary>

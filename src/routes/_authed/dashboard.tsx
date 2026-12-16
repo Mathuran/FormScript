@@ -2,8 +2,10 @@ import { Link, createFileRoute, useHydrated, useRouter } from "@tanstack/react-r
 import { useState } from "react";
 import { AppHeader, headerButtonClass } from "../../components/AppHeader";
 import { useErrorToast } from "../../components/toast";
+import { VISIBILITY_LABELS } from "../../lib/sharing";
 import { TEMPLATES } from "../../lib/templates";
 import { deleteModel, forkModel, listModels } from "../../server/models";
+import type { Visibility } from "../../lib/sharing";
 
 const DATE_FORMAT = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
 
@@ -24,6 +26,9 @@ function Dashboard() {
     <div className="drafting-grid min-h-dvh">
       <AppHeader>
         <h1 className="truncate font-mono font-medium tracking-[0.2em] uppercase">FormScript</h1>
+        <Link to="/gallery" className="link text-sm">
+          Gallery
+        </Link>
       </AppHeader>
       <main className="mx-auto max-w-5xl space-y-10 p-6">
         <section aria-labelledby="library-heading" className="space-y-4">
@@ -80,9 +85,10 @@ interface ModelCardProps {
   id: string;
   title: string;
   updatedAt: Date;
+  visibility: Visibility;
 }
 
-function ModelCard({ id, title, updatedAt }: ModelCardProps) {
+function ModelCard({ id, title, updatedAt, visibility }: ModelCardProps) {
   const router = useRouter();
   const showError = useErrorToast();
   const hydrated = useHydrated();
@@ -114,7 +120,10 @@ function ModelCard({ id, title, updatedAt }: ModelCardProps) {
             {title}
           </Link>
         </h3>
-        <p className="text-muted text-sm">Updated {DATE_FORMAT.format(updatedAt)}</p>
+        <p className="text-muted text-sm">
+          Updated {DATE_FORMAT.format(updatedAt)}
+          {visibility !== "private" && ` · ${VISIBILITY_LABELS[visibility].name}`}
+        </p>
       </div>
       <div className="flex flex-wrap gap-2">
         <Link to="/studio/$modelId" params={{ modelId: id }} className={headerButtonClass}>

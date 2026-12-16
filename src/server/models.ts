@@ -6,8 +6,10 @@ import { drizzle } from "drizzle-orm/d1";
 import { cadModels } from "../db/schema";
 import { MAX_FILE_LENGTH } from "../lib/kernel";
 import { getSession } from "../lib/session";
+import { isVisibility } from "../lib/sharing";
+import { forkReadable, forkedFrom, setVisibility, shareUrl } from "./sharing";
 import { createModel, revert, workspace } from "./workspace";
-import { getHead, listVersions, readFiles } from "./workspace/versions";
+import { getHead, listVersions } from "./workspace/versions";
 import type { Actor } from "./workspace";
 import type { VersionSummary } from "../lib/workspace";
 
@@ -88,7 +90,12 @@ export const listModels = createServerFn({ method: "GET" }).handler(async () => 
   if (!userId) throw redirect({ to: "/login" });
 
   return drizzle(env.DB)
-    .select({ id: cadModels.id, title: cadModels.title, updatedAt: cadModels.updatedAt })
+    .select({
+      id: cadModels.id,
+      title: cadModels.title,
+      updatedAt: cadModels.updatedAt,
+      visibility: cadModels.visibility,
+    })
     .from(cadModels)
     .where(eq(cadModels.userId, userId))
     .orderBy(desc(cadModels.updatedAt));
@@ -104,12 +111,15 @@ export const getModel = createServerFn({ method: "GET" })
     const model = await findOwned(modelId, userId);
     if (!model) return null;
     const head = await getHead(env.DB, modelId);
-    const { id, title, scadCode, promptHistoryJson, entryFile } = model;
+    const { id, title, scadCode, promptHistoryJson, entryFile, visibility, shareSlug } = model;
     return {
       id,
       title,
       scadCode,
       entryFile,
+      visibility,
+      shareUrl: shareSlug && visibility !== "private" ? shareUrl(shareSlug) : null,
+      forkedFrom: await forkedFrom(model, userId),
       promptHistory: parsePromptHistory(promptHistoryJson),
       version: head?.summary ?? null,
       fileCount: head ? Object.keys(head.files).length : 1,
@@ -157,25 +167,33 @@ export const saveModel = createServerFn({ method: "POST" })
   });
 
 /**
- * Copies one of the user's models, with all its files, as a new model. Models are private, so
- * only the owner can fork one: allowing any id would let a user read someone else's model.
+ * Copies a model the user can see, with all its files, as a new private model of theirs: their
+ * own, or anyone's unlisted or public model. `data` is a model id or a share slug.
  */
 export const forkModel = createServerFn({ method: "POST" })
   .validator(validateId)
-  .handler(async ({ data: modelId }): Promise<ModelResult<{ id: string }>> => {
+  .handler(async ({ data: ref }): Promise<ModelResult<{ id: string }>> => {
     const userId = await getUserId();
     if (!userId) return SIGNED_OUT;
+    return forkReadable(studio(userId), ref, MAX_TITLE_LENGTH);
+  });
 
-    const source = await findOwned(modelId, userId);
-    if (!source) return NOT_FOUND;
-    return createModel(studio(userId), {
-      title: copyTitle(source.title),
-      description: source.description,
-      files: await readFiles(env.DB, modelId),
-      entry: source.entryFile,
-      promptHistoryJson: source.promptHistoryJson,
-      message: `Forked from "${source.title}" at version ${source.headVersion}`,
-    });
+function validateVisibility(input: unknown) {
+  if (typeof input !== "object" || input === null) throw new Error("Expected a visibility.");
+  const { modelId, visibility } = input as Record<string, unknown>;
+  if (typeof modelId !== "string" || !isVisibility(visibility)) {
+    throw new Error("Expected a model id and private, unlisted or public.");
+  }
+  return { modelId, visibility };
+}
+
+/** Sets who can see one of the user's models, and returns its share link if it has one. */
+export const setModelVisibility = createServerFn({ method: "POST" })
+  .validator(validateVisibility)
+  .handler(async ({ data: { modelId, visibility } }) => {
+    const userId = await getUserId();
+    if (!userId) return SIGNED_OUT;
+    return setVisibility(modelId, userId, visibility);
   });
 
 export const deleteModel = createServerFn({ method: "POST" })

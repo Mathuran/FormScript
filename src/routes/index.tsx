@@ -50,6 +50,9 @@ function Landing() {
   return (
     <div className="drafting-grid min-h-dvh">
       <SiteHeader>
+        <Link to="/gallery" className="btn">
+          Gallery
+        </Link>
         <AccountLinks signedIn={signedIn} />
       </SiteHeader>
 
