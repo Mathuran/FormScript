@@ -1,19 +1,32 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { StudioWorkbench } from "../../../components/StudioWorkbench";
-import { STARTER_CODE } from "../../../lib/starter-model";
+import { PYTHON_STARTER_CODE, STARTER_CODE } from "../../../lib/starter-model";
 import { findTemplate } from "../../../lib/templates";
 import type { TemplateId } from "../../../lib/templates";
 
 export const Route = createFileRoute("/_authed/studio/new")({
-  validateSearch: (search: Record<string, unknown>): { template?: TemplateId } => {
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { template?: TemplateId; language?: "build123d" } => {
     const template = findTemplate(search.template);
-    return template ? { template: template.id } : {};
+    if (template) return { template: template.id };
+    return search.language === "build123d" ? { language: "build123d" } : {};
   },
   component: NewModel,
 });
 
 function NewModel() {
-  const template = findTemplate(Route.useSearch().template);
+  const search = Route.useSearch();
+  const template = findTemplate(search.template);
+  if (search.language === "build123d") {
+    const model = {
+      title: "New build123d model",
+      scadCode: PYTHON_STARTER_CODE,
+      language: "build123d" as const,
+      promptHistory: [],
+    };
+    return <StudioWorkbench key="build123d" model={model} />;
+  }
   const model = {
     title: template?.title ?? "New model",
     scadCode: template?.scadCode ?? STARTER_CODE,

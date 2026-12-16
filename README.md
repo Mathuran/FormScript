@@ -86,11 +86,12 @@ SQL statement, then settles to the real cost, so parallel requests cannot pass t
 
 Agents have no browser, so models also compile on the server. Each user gets one `CadKernel`
 Durable Object ([cad-kernel.ts](src/server/kernel/cad-kernel.ts)) that owns a Cloudflare Container
-running native OpenSCAD ([Dockerfile](containers/openscad/Dockerfile)). A compile takes a set of
-`.scad` files and an entry file, and returns a binary STL, geometry stats (bounding box, volume,
+running native OpenSCAD and build123d ([Dockerfile](containers/kernel/Dockerfile)). A compile takes
+a set of source files and an entry file, and returns a binary STL, geometry stats (bounding box, volume,
 triangle count, manifold check), errors and warnings with file and line numbers, and optional PNG
 views. The contract lives in [kernel.ts](src/lib/kernel.ts), so other modeling languages can be added
-behind it.
+behind it. A compile that meets another compile of the same model waits for it, up to a minute,
+rather than failing.
 
 The browser's WASM build is unchanged and still gives the instant preview. When a model is saved,
 the Studio also compiles it on the server and shows the result next to "Saved".
@@ -180,6 +181,42 @@ Settings lists every connected agent, OAuth apps and API keys, with when it was 
 Disconnecting an app deletes its consent and tokens, and `/mcp` checks the consent on every call,
 so the app stops at once rather than when its access token expires.
 
+### Second kernel: build123d and STEP
+
+A model is either OpenSCAD (`.scad`, the default) or [build123d](https://build123d.readthedocs.io)
+(Python, `.py`), set when it is created. build123d is an OpenCascade B-rep kernel, so it handles
+fillets, chamfers and lofts that OpenSCAD makes hard, and it exports STEP files that other CAD tools
+open as solids. It lives in the same container: Python 3.13 and a pinned build123d in their own
+virtual environment, run by [run_build123d.py](containers/kernel/run_build123d.py), which reports
+Python errors with file and line like OpenSCAD's.
+
+```python
+from build123d import *
+
+width = 40  # [10:1:100]
+
+with BuildPart() as part:
+    Box(width, 30, 10)
+    fillet(part.edges().group_by(Axis.Z)[-1], radius=2)
+
+show(part)  # or assign the final shape to `result`
+```
+
+Customizer sliders work the same way, from top-level assignments with a range comment. Python cannot
+run in the browser here, so the Studio and share page compile build123d models on the server: slider
+changes take a few seconds and count against the viewer's compile limits, so signed-out visitors see
+the gallery picture instead. The Studio's AI prompt writes OpenSCAD and is hidden for build123d
+models, which are edited by agents or the CLI; the dashboard has a "New build123d model" starter.
+
+STEP export: the Studio's "Download .STEP" button, `export` with `format: "step"` over MCP,
+`GET /api/v1/models/:ref/step`, or `formscript export --step` (also chosen by `-o part.step`).
+Agents create one with `create_model` and `language: "build123d"`; the CLI picks build123d when a
+folder has `.py` files and no `.scad` files.
+
+Building the image behind a proxy that intercepts TLS needs its CA for pip, passed as a build secret
+that is not kept in the image:
+`docker build --secret id=pip-ca,src=/path/to/ca.pem containers/kernel`.
+
 ### Sharing and forking
 
 Each model is private (owner and the owner's agents), unlisted (anyone with its link) or public
@@ -246,7 +283,7 @@ Create the local database:
 pnpm db:migrate:local
 ```
 
-Local development builds and runs the OpenSCAD container, so Docker must be running. If you
+Local development builds and runs the kernel container (OpenSCAD and build123d), so Docker must be running. If you
 do not need server compiles, set `"dev": { "enable_containers": false }` in `wrangler.jsonc`; saving
 then reports the server check as skipped.
 

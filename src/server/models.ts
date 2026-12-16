@@ -4,13 +4,15 @@ import { env } from "cloudflare:workers";
 import { and, desc, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { cadModels } from "../db/schema";
-import { MAX_FILE_LENGTH } from "../lib/kernel";
+import { LANGUAGE_INFO, MAX_FILE_LENGTH, isKernelLanguage } from "../lib/kernel";
 import { getSession } from "../lib/session";
 import { isVisibility } from "../lib/sharing";
+import { storeExport } from "./exports";
 import { forkReadable, forkedFrom, setVisibility, shareUrl } from "./sharing";
 import { createModel, revert, workspace } from "./workspace";
 import { getHead, listVersions } from "./workspace/versions";
 import type { Actor } from "./workspace";
+import type { KernelLanguage } from "../lib/kernel";
 import type { VersionSummary } from "../lib/workspace";
 
 export const MAX_TITLE_LENGTH = 100;
@@ -22,6 +24,8 @@ export interface SaveModelInput {
   id?: string;
   title: string;
   scadCode: string;
+  /** Only used when creating. Defaults to OpenSCAD. */
+  language?: KernelLanguage;
   promptHistory: Array<string>;
 }
 
@@ -59,7 +63,10 @@ function validateId(modelId: unknown) {
 
 function validateModel(input: unknown): SaveModelInput {
   if (typeof input !== "object" || input === null) throw new Error("Expected a model.");
-  const { id, title, scadCode, promptHistory } = input as Record<string, unknown>;
+  const { id, title, scadCode, language, promptHistory } = input as Record<string, unknown>;
+  if (language !== undefined && !isKernelLanguage(language)) {
+    throw new Error("Expected openscad or build123d.");
+  }
 
   if (id !== undefined && typeof id !== "string") throw new Error("Expected id to be text.");
   if (typeof title !== "string" || !title.trim() || title.length > MAX_TITLE_LENGTH) {
@@ -75,6 +82,7 @@ function validateModel(input: unknown): SaveModelInput {
     ...(id === undefined ? {} : { id }),
     title: title.trim(),
     scadCode,
+    ...(language === undefined ? {} : { language }),
     promptHistory: promptHistory.slice(-MAX_PROMPTS),
   };
 }
@@ -93,6 +101,7 @@ export const listModels = createServerFn({ method: "GET" }).handler(async () => 
     .select({
       id: cadModels.id,
       title: cadModels.title,
+      language: cadModels.language,
       updatedAt: cadModels.updatedAt,
       visibility: cadModels.visibility,
     })
@@ -111,11 +120,13 @@ export const getModel = createServerFn({ method: "GET" })
     const model = await findOwned(modelId, userId);
     if (!model) return null;
     const head = await getHead(env.DB, modelId);
-    const { id, title, scadCode, promptHistoryJson, entryFile, visibility, shareSlug } = model;
+    const { id, title, scadCode, promptHistoryJson, entryFile, visibility, shareSlug, language } =
+      model;
     return {
       id,
       title,
       scadCode,
+      language,
       entryFile,
       visibility,
       shareUrl: shareSlug && visibility !== "private" ? shareUrl(shareSlug) : null,
@@ -136,14 +147,16 @@ export const saveModel = createServerFn({ method: "POST" })
     const userId = await getUserId();
     if (!userId) return SIGNED_OUT;
 
-    const { id, title, scadCode, promptHistory } = data;
+    const { id, title, scadCode, language = "openscad", promptHistory } = data;
     const promptHistoryJson = JSON.stringify(promptHistory);
 
     if (id === undefined) {
+      const entry = LANGUAGE_INFO[language].defaultEntry;
       const created = await createModel(studio(userId), {
         title,
-        files: { "main.scad": scadCode },
-        entry: "main.scad",
+        language,
+        files: { [entry]: scadCode },
+        entry,
         promptHistoryJson,
         message: "Created in the Studio",
       });
@@ -238,6 +251,39 @@ export const restoreVersion = createServerFn({ method: "POST" })
 
     const result = await revert(modelId, studio(userId), number);
     return result.ok ? { ok: true, version: result.version.number } : result;
+  });
+
+/**
+ * A one-hour download link for the saved model as a STEP file, which only B-rep kernels such as
+ * build123d make. Compiles the newest version on the user's kernel.
+ */
+export const exportStep = createServerFn({ method: "POST" })
+  .validator(validateId)
+  .handler(async ({ data: modelId }): Promise<ModelResult<{ url: string }>> => {
+    const userId = await getUserId();
+    if (!userId) return SIGNED_OUT;
+    const model = await findOwned(modelId, userId);
+    if (!model) return NOT_FOUND;
+    const compiled = await workspace(modelId).compileHead(modelId, userId, {
+      views: [],
+      imageSize: 512,
+      wait: true,
+    });
+    if (!compiled) return { ok: false, error: "This model has no versions yet." };
+    if (!compiled.result.ok) {
+      return {
+        ok: false,
+        error:
+          compiled.result.reason === "source"
+            ? "The saved version does not compile, so there is no STEP file."
+            : compiled.result.message,
+      };
+    }
+    if (!compiled.result.step) {
+      return { ok: false, error: "STEP export needs a build123d model." };
+    }
+    const link = await storeExport(compiled.result.step, model.title, compiled.version, "step");
+    return { ok: true, url: link.url };
   });
 
 export function copyTitle(title: string) {

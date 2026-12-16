@@ -37,6 +37,7 @@ export const getSharedModel = createServerFn({ method: "GET" })
       slug,
       id: isOwner ? model.id : null,
       title: model.title,
+      language: model.language,
       description: model.description,
       author: await ownerName(model.userId),
       visibility: model.visibility,

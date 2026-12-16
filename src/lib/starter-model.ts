@@ -11,3 +11,22 @@ difference() {
     cube([width - 2 * wall, depth - 2 * wall, height]);
 }
 `;
+
+/** The same box in build123d, with rounded outside edges that OpenSCAD makes hard. */
+export const PYTHON_STARTER_CODE = `# Open box with rounded corners, in build123d. Units are millimetres.
+from build123d import *
+
+width = 60  # [20:1:150]
+depth = 40  # [20:1:150]
+height = 25  # [10:1:100]
+wall = 2  # [0.8:0.2:6]
+radius = 4  # [0:0.5:10]
+
+with BuildPart() as box:
+    Box(width, depth, height, align=(Align.CENTER, Align.CENTER, Align.MIN))
+    if radius > 0:
+        fillet(box.edges().filter_by(Axis.Z), radius=min(radius, depth / 2 - 0.1))
+    offset(amount=-wall, openings=box.faces().sort_by(Axis.Z)[-1])
+
+show(box)
+`;

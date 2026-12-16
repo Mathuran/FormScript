@@ -15,12 +15,12 @@ Make an API key under **Settings** in FormScript and paste it when asked, or set
 | Command                                          | Does                                                        |
 | ------------------------------------------------ | ----------------------------------------------------------- |
 | `formscript models`                              | Lists your models                                           |
-| `formscript pull <model or share link> [dir]`    | Downloads a model's `.scad` files into a folder             |
+| `formscript pull <model or share link> [dir]`    | Downloads a model's source files into a folder              |
 | `formscript push [-m message]`                   | Uploads local edits as a new version and prints the compile |
 | `formscript watch`                               | Pushes on save and pulls versions made elsewhere            |
 | `formscript render [--views iso,front] [--size]` | Writes PNG renders                                          |
-| `formscript export [-o model.stl]`               | Writes the compiled STL                                     |
-| `formscript create <title> [dir]`                | Makes a model from the `.scad` files in a folder            |
+| `formscript export [-o model.stl] [--step]`      | Writes the compiled STL, or STEP for build123d models       |
+| `formscript create <title> [dir]`                | Makes a model from the `.scad` or `.py` (build123d) files   |
 | `formscript fork <model or share link> [dir]`    | Copies a model into your account and pulls it               |
 
 A pulled folder holds `.formscript.json`, which records the model and the version last synced.

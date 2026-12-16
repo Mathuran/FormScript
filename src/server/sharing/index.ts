@@ -214,6 +214,7 @@ export async function forkReadable(actor: Actor, ref: string, maxTitleLength: nu
     description: model.description,
     files: await readFiles(env.DB, model.id),
     entry: model.entryFile,
+    language: model.language,
     // Prompts are the owner's own words; a stranger's fork does not get them.
     ...(found.isOwner ? { promptHistoryJson: model.promptHistoryJson } : {}),
     forkedFromId: model.id,

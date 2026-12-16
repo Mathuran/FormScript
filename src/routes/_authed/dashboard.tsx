@@ -36,9 +36,19 @@ function Dashboard() {
             <h2 id="library-heading" className="text-xl font-semibold tracking-tight">
               Your library
             </h2>
-            <Link to="/studio/new" className="btn btn-primary">
-              New model
-            </Link>
+            <div className="flex gap-2">
+              <Link
+                to="/studio/new"
+                search={{ language: "build123d" }}
+                className={headerButtonClass}
+                title="A Python model with fillets and STEP export, compiled on the server"
+              >
+                New build123d model
+              </Link>
+              <Link to="/studio/new" className="btn btn-primary">
+                New model
+              </Link>
+            </div>
           </div>
           {models.length === 0 ? (
             <div className="border-line bg-surface rounded-xs border border-dashed p-8 text-center">

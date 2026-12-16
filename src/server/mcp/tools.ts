@@ -5,10 +5,17 @@ import { and, desc, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as z from "zod";
 import { cadModels } from "../../db/schema";
-import { MAX_FILE_LENGTH, MAX_IMAGE_SIZE, MIN_IMAGE_SIZE, VIEW_NAMES } from "../../lib/kernel";
+import {
+  KERNEL_LANGUAGES,
+  LANGUAGE_INFO,
+  MAX_FILE_LENGTH,
+  MAX_IMAGE_SIZE,
+  MIN_IMAGE_SIZE,
+  VIEW_NAMES,
+} from "../../lib/kernel";
 import { VISIBILITIES } from "../../lib/sharing";
 import { unifiedDiff } from "../../lib/line-diff";
-import { parseScadParameters, updateScadParameter } from "../../lib/scad-params";
+import { parseParameters, updateParameter } from "../../lib/parameters";
 import { storeExport } from "../exports";
 import { MAX_TITLE_LENGTH } from "../models";
 import { findReadable, forkReadable, searchGallery, setVisibility, shareUrl } from "../sharing";
@@ -23,13 +30,15 @@ import type { Actor, WriteResult } from "../workspace";
 const EDIT_PREVIEW_SIZE = 384;
 const DEFAULT_RENDER_SIZE = 768;
 
-const INSTRUCTIONS = `FormScript is a parametric CAD workspace. Models are OpenSCAD source files (units are millimetres, Z is up) that compile on the server.
+const INSTRUCTIONS = `FormScript is a parametric CAD workspace. Models are code that compiles on the server, in one of two kernels: OpenSCAD (the default, .scad files) or build123d (Python, .py files, an OpenCascade B-rep kernel that can also export STEP). Units are millimetres and Z is up.
 
 Workflow: list_models or create_model, read_file, then edit_file. Every edit makes a new version, compiles it, and returns errors with line numbers, geometry stats and a preview picture, so you rarely need to ask for feedback separately. Use render for close-ups from other angles, set_params to change Customizer values without touching code, and history, diff_versions and revert to compare or undo. The owner can watch your edits live in the FormScript Studio.
 
 Other people's unlisted and public models are read-only: read_file, render, inspect and export work on them by share link, and fork_model copies one into the user's account to edit. search_gallery finds public models; share_model sets who can see one of the user's models. In hosts that show MCP Apps, show_model opens an interactive 3D view with sliders; prefer it to render when the user wants to look at or tune a model.
 
-Declare primary dimensions as top-level variables with Customizer ranges, such as \`width = 40; // [10:1:100]\`, so people can adjust them with sliders. No libraries are installed, and text() has no fonts.`;
+Declare primary dimensions as top-level variables with Customizer ranges, such as \`width = 40; // [10:1:100]\` in OpenSCAD or \`width = 40  # [10:1:100]\` in Python, so people can adjust them with sliders. In OpenSCAD no libraries are installed, and text() has no fonts.
+
+For build123d, pass language "build123d" to create_model. The entry file is main.py; start it with \`from build123d import *\` and either call show(part) or assign the final shape to \`result\`. print() output comes back as echoes. Use build123d when the user needs fillets, chamfers, lofts or a STEP file for other CAD tools; export with format "step".`;
 
 const modelId = z.string().describe("The model's id, from list_models or create_model.");
 const anyModel = z
@@ -144,6 +153,7 @@ export function createFormScriptServer(actor: Actor) {
         .select({
           id: cadModels.id,
           title: cadModels.title,
+          language: cadModels.language,
           version: cadModels.headVersion,
           entryFile: cadModels.entryFile,
           updatedAt: cadModels.updatedAt,
@@ -161,25 +171,38 @@ export function createFormScriptServer(actor: Actor) {
     {
       title: "Create a model",
       description:
-        "Creates a model from OpenSCAD source and compiles it. Pass `source` for a one-file model, or `files` and `entry` for several files.",
+        "Creates a model and compiles it. Pass `source` for a one-file model, or `files` and `entry` for several files. The language is OpenSCAD unless you pass build123d.",
       inputSchema: z.object({
         title: z.string().min(1).max(MAX_TITLE_LENGTH),
-        source: z.string().max(MAX_FILE_LENGTH).optional().describe("The source of main.scad."),
+        language: z
+          .enum(KERNEL_LANGUAGES)
+          .optional()
+          .describe("openscad (the default) or build123d (Python)."),
+        source: z
+          .string()
+          .max(MAX_FILE_LENGTH)
+          .optional()
+          .describe("The source of the entry file: main.scad, or main.py for build123d."),
         files: z
           .record(z.string(), z.string().max(MAX_FILE_LENGTH))
           .optional()
           .describe("Paths such as main.scad or lib/gear.scad, mapped to their source."),
-        entry: z.string().optional().describe("The file to compile. Defaults to main.scad."),
+        entry: z
+          .string()
+          .optional()
+          .describe("The file to compile. Defaults to main.scad, or main.py for build123d."),
       }),
     },
-    async ({ title, source, files, entry }) => {
-      const allFiles = files ?? { "main.scad": source ?? "" };
+    async ({ title, language = "openscad", source, files, entry }) => {
+      const defaultEntry = LANGUAGE_INFO[language].defaultEntry;
+      const allFiles = files ?? { [defaultEntry]: source ?? "" };
       const created = await createModel(
         actor,
         {
           title: title.trim(),
+          language,
           files: allFiles,
-          entry: entry ?? "main.scad",
+          entry: entry ?? defaultEntry,
           message: `Created by ${actor.label}`,
         },
         { checkInBackground: false },
@@ -289,7 +312,8 @@ export function createFormScriptServer(actor: Actor) {
             version: model.headVersion,
             entryFile: model.entryFile,
             files: Object.keys(files),
-            parameters: parseScadParameters(files[model.entryFile] ?? ""),
+            language: model.language,
+            parameters: parseParameters(files[model.entryFile] ?? "", model.language),
           }),
           text(`${file}:\n${numbered(source)}`),
         ],
@@ -371,7 +395,9 @@ export function createFormScriptServer(actor: Actor) {
       if (!model) return fail(NOT_FOUND);
       const files = await readFiles(env.DB, model_id);
       let source = files[model.entryFile] ?? "";
-      const known = new Set(parseScadParameters(source).map((parameter) => parameter.name));
+      const known = new Set(
+        parseParameters(source, model.language).map((parameter) => parameter.name),
+      );
       const unknown = Object.keys(values).filter((name) => !known.has(name));
       if (unknown.length > 0) {
         return fail(
@@ -379,7 +405,7 @@ export function createFormScriptServer(actor: Actor) {
         );
       }
       for (const [name, value] of Object.entries(values))
-        source = updateScadParameter(source, name, value);
+        source = updateParameter(source, model.language, name, value);
       const summary = Object.entries(values)
         .map(([name, value]) => `${name} = ${value}`)
         .join(", ");
@@ -438,7 +464,11 @@ export function createFormScriptServer(actor: Actor) {
       if (!compiled) return fail("This model has no versions yet.");
       return {
         content: [
-          json({ version: compiled.version, parameters: parseScadParameters(model.scadCode) }),
+          json({
+            version: compiled.version,
+            language: model.language,
+            parameters: parseParameters(model.scadCode, model.language),
+          }),
           ...describeCompile(compiled.result),
         ],
       };
@@ -528,12 +558,18 @@ export function createFormScriptServer(actor: Actor) {
   server.registerTool(
     "export",
     {
-      title: "Export STL",
+      title: "Export a file",
       description:
-        "Compiles the current version and returns a download link for a binary STL, valid for an hour.",
-      inputSchema: z.object({ model_id: anyModel }),
+        "Compiles the current version and returns a download link, valid for an hour: a binary STL, or a STEP file for build123d models.",
+      inputSchema: z.object({
+        model_id: anyModel,
+        format: z
+          .enum(["stl", "step"])
+          .optional()
+          .describe("stl (the default) or step. STEP needs a build123d model."),
+      }),
     },
-    async ({ model_id }) => {
+    async ({ model_id, format = "stl" }) => {
       const model = await findVisible(model_id);
       if (!model) return fail(NOT_VISIBLE);
       const compiled = await workspace(model.id).compileHead(model.id, actor.userId, {
@@ -543,6 +579,12 @@ export function createFormScriptServer(actor: Actor) {
       });
       if (!compiled) return fail("This model has no versions yet.");
       if (!compiled.result.ok) return { isError: true, content: describeCompile(compiled.result) };
+      if (format === "step") {
+        const step = compiled.result.step;
+        if (!step) return fail("STEP export needs a build123d model. OpenSCAD models export STL.");
+        const link = await storeExport(step, model.title, compiled.version, "step");
+        return { content: [json({ version: compiled.version, format, ...link })] };
+      }
       const link = await storeExport(compiled.result.stl, model.title, compiled.version);
       return { content: [json({ version: compiled.version, ...link })] };
     },
