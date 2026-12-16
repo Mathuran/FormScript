@@ -14,13 +14,15 @@
     "cf-typegen": "wrangler types",
     "lint": "eslint . --max-warnings=0",
     "format": "prettier --write .",
-    "check": "pnpm format && pnpm lint && tsc --noEmit",
+    "check": "pnpm format && pnpm lint && tsc --noEmit && tsc -p cli --noEmit",
+    "cli:build": "tsc -p cli",
     "db:generate": "drizzle-kit generate",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
     "db:seed": "node --experimental-strip-types scripts/seed-account.ts"
   },
   "dependencies": {
+    "@better-auth/api-key": "1.7.30",
     "@better-auth/cimd": "1.7.30",
     "@better-auth/mcp": "1.7.30",
     "@better-auth/oauth-provider": "1.7.30",

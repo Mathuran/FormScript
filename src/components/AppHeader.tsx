@@ -1,4 +1,4 @@
-import { useHydrated, useRouteContext, useRouter } from "@tanstack/react-router";
+import { Link, useHydrated, useRouteContext, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { authClient } from "../lib/auth-client";
 import { ContrastToggle } from "./ContrastToggle";
@@ -65,6 +65,9 @@ export function AppHeader({
         </p>
       </div>
       <div className="titleblock-cell flex-row items-center gap-2">
+        <Link to="/settings" className={headerButtonClass}>
+          Settings
+        </Link>
         <ContrastToggle />
         <button
           type="button"

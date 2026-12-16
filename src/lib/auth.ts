@@ -1,3 +1,4 @@
+import { apiKey } from "@better-auth/api-key";
 import { cimd } from "@better-auth/cimd";
 import { mcp } from "@better-auth/mcp";
 import { betterAuth } from "better-auth";
@@ -11,6 +12,9 @@ import { fetchClientMetadata } from "./client-metadata-fetch";
 /** The scope an agent needs to read and change the user's models. */
 export const MODELS_SCOPE = "models";
 export const OAUTH_SCOPES = ["openid", "profile", "email", "offline_access", MODELS_SCOPE];
+
+/** Every FormScript API key starts with this, so leaked keys are easy to spot. */
+export const API_KEY_PREFIX = "fs_";
 
 /** The protected resource MCP clients ask for, and the audience of their access tokens. */
 export const mcpResource = (env: Env) => new URL("/mcp", env.BETTER_AUTH_URL).href;
@@ -50,6 +54,15 @@ export function createAuth(env: Env) {
       }),
       // Clients identified by a URL to their metadata, as the 2026-07-28 MCP revision prefers.
       cimd({ fetchClientMetadataResource: fetchClientMetadata, metadataProfile: "mcp-2026-07-28" }),
+      // Keys for the formscript CLI and scripts, made in account settings. Stored hashed; the
+      // key itself is shown once. They never stand in for a browser session.
+      apiKey({
+        defaultPrefix: API_KEY_PREFIX,
+        requireName: true,
+        maximumNameLength: 40,
+        enableSessionForAPIKeys: false,
+        rateLimit: { enabled: true, timeWindow: 60_000, maxRequests: 300 },
+      }),
       // Must stay last so it sees the cookies set by every other plugin.
       tanstackStartCookies(),
     ],

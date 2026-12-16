@@ -16,6 +16,7 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as McpRouteImport } from './routes/mcp'
 import { Route as SignupRouteImport } from './routes/signup'
 import { Route as AuthedDashboardRouteImport } from './routes/_authed/dashboard'
+import { Route as AuthedSettingsRouteImport } from './routes/_authed/settings'
 import { Route as MSlugRouteImport } from './routes/m/$slug'
 import { Route as OauthConsentRouteImport } from './routes/oauth/consent'
 import { Route as AuthedStudioModelIdRouteImport } from './routes/_authed/studio/$modelId'
@@ -23,6 +24,7 @@ import { Route as AuthedStudioNewRouteImport } from './routes/_authed/studio/new
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiExportsExportIdRouteImport } from './routes/api/exports/$exportId'
 import { Route as ApiThumbnailsSlugRouteImport } from './routes/api/thumbnails/$slug'
+import { Route as ApiV1SplatRouteImport } from './routes/api/v1/$'
 import { Route as ApiModelsModelIdLiveRouteImport } from './routes/api/models/$modelId/live'
 
 const IndexRoute = IndexRouteImport.update({
@@ -57,6 +59,11 @@ const SignupRoute = SignupRouteImport.update({
 const AuthedDashboardRoute = AuthedDashboardRouteImport.update({
   id: '/dashboard',
   path: '/dashboard',
+  getParentRoute: () => AuthedRoute,
+} as any)
+const AuthedSettingsRoute = AuthedSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
   getParentRoute: () => AuthedRoute,
 } as any)
 const MSlugRoute = MSlugRouteImport.update({
@@ -94,6 +101,11 @@ const ApiThumbnailsSlugRoute = ApiThumbnailsSlugRouteImport.update({
   path: '/api/thumbnails/$slug',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiV1SplatRoute = ApiV1SplatRouteImport.update({
+  id: '/api/v1/$',
+  path: '/api/v1/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiModelsModelIdLiveRoute = ApiModelsModelIdLiveRouteImport.update({
   id: '/api/models/$modelId/live',
   path: '/api/models/$modelId/live',
@@ -107,6 +119,7 @@ export interface FileRoutesByFullPath {
   '/mcp': typeof McpRoute
   '/signup': typeof SignupRoute
   '/dashboard': typeof AuthedDashboardRoute
+  '/settings': typeof AuthedSettingsRoute
   '/m/$slug': typeof MSlugRoute
   '/oauth/consent': typeof OauthConsentRoute
   '/studio/$modelId': typeof AuthedStudioModelIdRoute
@@ -114,6 +127,7 @@ export interface FileRoutesByFullPath {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/exports/$exportId': typeof ApiExportsExportIdRoute
   '/api/thumbnails/$slug': typeof ApiThumbnailsSlugRoute
+  '/api/v1/$': typeof ApiV1SplatRoute
   '/api/models/$modelId/live': typeof ApiModelsModelIdLiveRoute
 }
 export interface FileRoutesByTo {
@@ -123,6 +137,7 @@ export interface FileRoutesByTo {
   '/mcp': typeof McpRoute
   '/signup': typeof SignupRoute
   '/dashboard': typeof AuthedDashboardRoute
+  '/settings': typeof AuthedSettingsRoute
   '/m/$slug': typeof MSlugRoute
   '/oauth/consent': typeof OauthConsentRoute
   '/studio/$modelId': typeof AuthedStudioModelIdRoute
@@ -130,6 +145,7 @@ export interface FileRoutesByTo {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/exports/$exportId': typeof ApiExportsExportIdRoute
   '/api/thumbnails/$slug': typeof ApiThumbnailsSlugRoute
+  '/api/v1/$': typeof ApiV1SplatRoute
   '/api/models/$modelId/live': typeof ApiModelsModelIdLiveRoute
 }
 export interface FileRoutesById {
@@ -141,6 +157,7 @@ export interface FileRoutesById {
   '/mcp': typeof McpRoute
   '/signup': typeof SignupRoute
   '/_authed/dashboard': typeof AuthedDashboardRoute
+  '/_authed/settings': typeof AuthedSettingsRoute
   '/m/$slug': typeof MSlugRoute
   '/oauth/consent': typeof OauthConsentRoute
   '/_authed/studio/$modelId': typeof AuthedStudioModelIdRoute
@@ -148,6 +165,7 @@ export interface FileRoutesById {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/exports/$exportId': typeof ApiExportsExportIdRoute
   '/api/thumbnails/$slug': typeof ApiThumbnailsSlugRoute
+  '/api/v1/$': typeof ApiV1SplatRoute
   '/api/models/$modelId/live': typeof ApiModelsModelIdLiveRoute
 }
 export interface FileRouteTypes {
@@ -159,6 +177,7 @@ export interface FileRouteTypes {
     | '/mcp'
     | '/signup'
     | '/dashboard'
+    | '/settings'
     | '/m/$slug'
     | '/oauth/consent'
     | '/studio/$modelId'
@@ -166,6 +185,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/exports/$exportId'
     | '/api/thumbnails/$slug'
+    | '/api/v1/$'
     | '/api/models/$modelId/live'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -175,6 +195,7 @@ export interface FileRouteTypes {
     | '/mcp'
     | '/signup'
     | '/dashboard'
+    | '/settings'
     | '/m/$slug'
     | '/oauth/consent'
     | '/studio/$modelId'
@@ -182,6 +203,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/exports/$exportId'
     | '/api/thumbnails/$slug'
+    | '/api/v1/$'
     | '/api/models/$modelId/live'
   id:
     | '__root__'
@@ -192,6 +214,7 @@ export interface FileRouteTypes {
     | '/mcp'
     | '/signup'
     | '/_authed/dashboard'
+    | '/_authed/settings'
     | '/m/$slug'
     | '/oauth/consent'
     | '/_authed/studio/$modelId'
@@ -199,6 +222,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/exports/$exportId'
     | '/api/thumbnails/$slug'
+    | '/api/v1/$'
     | '/api/models/$modelId/live'
   fileRoutesById: FileRoutesById
 }
@@ -214,6 +238,7 @@ export interface RootRouteChildren {
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiExportsExportIdRoute: typeof ApiExportsExportIdRoute
   ApiThumbnailsSlugRoute: typeof ApiThumbnailsSlugRoute
+  ApiV1SplatRoute: typeof ApiV1SplatRoute
   ApiModelsModelIdLiveRoute: typeof ApiModelsModelIdLiveRoute
 }
 
@@ -268,6 +293,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedDashboardRouteImport
       parentRoute: typeof AuthedRoute
     }
+    '/_authed/settings': {
+      id: '/_authed/settings'
+      path: '/settings'
+      fullPath: '/settings'
+      preLoaderRoute: typeof AuthedSettingsRouteImport
+      parentRoute: typeof AuthedRoute
+    }
     '/m/$slug': {
       id: '/m/$slug'
       path: '/m/$slug'
@@ -317,6 +349,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiThumbnailsSlugRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/v1/$': {
+      id: '/api/v1/$'
+      path: '/api/v1/$'
+      fullPath: '/api/v1/$'
+      preLoaderRoute: typeof ApiV1SplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/models/$modelId/live': {
       id: '/api/models/$modelId/live'
       path: '/api/models/$modelId/live'
@@ -329,12 +368,14 @@ declare module '@tanstack/react-router' {
 
 interface AuthedRouteChildren {
   AuthedDashboardRoute: typeof AuthedDashboardRoute
+  AuthedSettingsRoute: typeof AuthedSettingsRoute
   AuthedStudioModelIdRoute: typeof AuthedStudioModelIdRoute
   AuthedStudioNewRoute: typeof AuthedStudioNewRoute
 }
 
 const AuthedRouteChildren: AuthedRouteChildren = {
   AuthedDashboardRoute: AuthedDashboardRoute,
+  AuthedSettingsRoute: AuthedSettingsRoute,
   AuthedStudioModelIdRoute: AuthedStudioModelIdRoute,
   AuthedStudioNewRoute: AuthedStudioNewRoute,
 }
@@ -354,6 +395,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiExportsExportIdRoute: ApiExportsExportIdRoute,
   ApiThumbnailsSlugRoute: ApiThumbnailsSlugRoute,
+  ApiV1SplatRoute: ApiV1SplatRoute,
   ApiModelsModelIdLiveRoute: ApiModelsModelIdLiveRoute,
 }
 export const routeTree = rootRouteImport

@@ -8,3 +8,4 @@ dist/
 .seed-account.json
 .DS_Store
 !.dev.vars.example
+cli/dist/
