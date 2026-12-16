@@ -222,6 +222,13 @@ Building the image behind a proxy that intercepts TLS needs its CA for pip, pass
 that is not kept in the image:
 `docker build --secret id=pip-ca,src=/path/to/ca.pem containers/kernel`.
 
+### On phones
+
+The site fits a phone: the signed-in header folds Settings, high contrast and sign out into a Menu,
+and the Studio puts the model first, its sliders under it and the AI prompt at the bottom, in thumb
+reach and above the home indicator. The site can be added to the home screen (web app manifest and
+icons in `public/`). Desktop layouts are unchanged.
+
 ### Ready for app directories
 
 The Claude Connectors Directory and the ChatGPT app directory both list remote MCP servers like

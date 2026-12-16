@@ -32,11 +32,11 @@ function Dashboard() {
       </AppHeader>
       <main className="mx-auto max-w-5xl space-y-10 p-6">
         <section aria-labelledby="library-heading" className="space-y-4">
-          <div className="flex items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
             <h2 id="library-heading" className="text-xl font-semibold tracking-tight">
               Your library
             </h2>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <Link
                 to="/studio/new"
                 search={{ language: "build123d" }}
