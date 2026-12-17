@@ -204,6 +204,27 @@ seconds while visible (every 15 after two quiet minutes) and reloads, or, when t
 slider values or code, offers "Load it" instead of replacing their work. Polling goes through the
 host's tool calls because the sandboxed view has no session cookie for the Studio's WebSocket.
 
+#### The Studio inside the workspace
+
+For their own models the workspace has a **Studio** button that frames the real Studio, with the AI
+prompt bar and part selection, inside the chat app. The workspace resource declares this site in
+`_meta.ui.csp.frameDomains` and sets `_meta.ui.domain` to Claude's sandbox host for this server (the
+first 32 hex characters of the SHA-256 of the MCP URL, under `claudemcpcontent.com`). Every HTML page
+answers with `Content-Security-Policy: frame-ancestors 'self' https://claude.ai https://<that host>`
+(plus local origins on a local server), so nobody else can frame the site.
+
+Sign-in: the view calls `studio_sign_in`, a view-only tool that stores the hash of a random token for
+60 seconds. It frames `/embed/studio?model=…`, which announces itself, receives the token by
+`postMessage` from a trusted parent origin, and trades it once at `POST /api/auth/embed/sign-in` for
+a 12-hour session cookie marked `SameSite=None; Secure; Partitioned`. That cookie exists only inside
+the chat app's frame, never on the site itself. Framed, the Studio hides Settings and Sign Out.
+
+Where it works: Claude loads an embedded site only for a Verified directory listing that allows its
+origin, or for custom connectors in some organizations after the user allows it. Where the host
+reports that it blocked the origin, the button opens the Studio in a browser instead, and the framed
+Studio always has "Open in a browser". `ui.domain` uses Claude's format; ChatGPT defines its own, so
+ChatGPT may need its own value once its rules for framing sites are settled.
+
 ### CLI, API keys and connected agents
 
 Coding agents work best with files, so `/api/v1` is a small HTTP API over the same workspace and
