@@ -19,6 +19,7 @@ import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as SignupRouteImport } from './routes/signup'
 import { Route as AuthedDashboardRouteImport } from './routes/_authed/dashboard'
 import { Route as AuthedSettingsRouteImport } from './routes/_authed/settings'
+import { Route as EmbedStudioRouteImport } from './routes/embed/studio'
 import { Route as MSlugRouteImport } from './routes/m/$slug'
 import { Route as OauthConsentRouteImport } from './routes/oauth/consent'
 import { Route as AuthedStudioModelIdRouteImport } from './routes/_authed/studio/$modelId'
@@ -78,6 +79,11 @@ const AuthedSettingsRoute = AuthedSettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => AuthedRoute,
 } as any)
+const EmbedStudioRoute = EmbedStudioRouteImport.update({
+  id: '/embed/studio',
+  path: '/embed/studio',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const MSlugRoute = MSlugRouteImport.update({
   id: '/m/$slug',
   path: '/m/$slug',
@@ -134,6 +140,7 @@ export interface FileRoutesByFullPath {
   '/signup': typeof SignupRoute
   '/dashboard': typeof AuthedDashboardRoute
   '/settings': typeof AuthedSettingsRoute
+  '/embed/studio': typeof EmbedStudioRoute
   '/m/$slug': typeof MSlugRoute
   '/oauth/consent': typeof OauthConsentRoute
   '/studio/$modelId': typeof AuthedStudioModelIdRoute
@@ -154,6 +161,7 @@ export interface FileRoutesByTo {
   '/signup': typeof SignupRoute
   '/dashboard': typeof AuthedDashboardRoute
   '/settings': typeof AuthedSettingsRoute
+  '/embed/studio': typeof EmbedStudioRoute
   '/m/$slug': typeof MSlugRoute
   '/oauth/consent': typeof OauthConsentRoute
   '/studio/$modelId': typeof AuthedStudioModelIdRoute
@@ -176,6 +184,7 @@ export interface FileRoutesById {
   '/signup': typeof SignupRoute
   '/_authed/dashboard': typeof AuthedDashboardRoute
   '/_authed/settings': typeof AuthedSettingsRoute
+  '/embed/studio': typeof EmbedStudioRoute
   '/m/$slug': typeof MSlugRoute
   '/oauth/consent': typeof OauthConsentRoute
   '/_authed/studio/$modelId': typeof AuthedStudioModelIdRoute
@@ -198,6 +207,7 @@ export interface FileRouteTypes {
     | '/signup'
     | '/dashboard'
     | '/settings'
+    | '/embed/studio'
     | '/m/$slug'
     | '/oauth/consent'
     | '/studio/$modelId'
@@ -218,6 +228,7 @@ export interface FileRouteTypes {
     | '/signup'
     | '/dashboard'
     | '/settings'
+    | '/embed/studio'
     | '/m/$slug'
     | '/oauth/consent'
     | '/studio/$modelId'
@@ -239,6 +250,7 @@ export interface FileRouteTypes {
     | '/signup'
     | '/_authed/dashboard'
     | '/_authed/settings'
+    | '/embed/studio'
     | '/m/$slug'
     | '/oauth/consent'
     | '/_authed/studio/$modelId'
@@ -259,6 +271,7 @@ export interface RootRouteChildren {
   McpRoute: typeof McpRoute
   PrivacyRoute: typeof PrivacyRoute
   SignupRoute: typeof SignupRoute
+  EmbedStudioRoute: typeof EmbedStudioRoute
   MSlugRoute: typeof MSlugRoute
   OauthConsentRoute: typeof OauthConsentRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
@@ -339,6 +352,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/settings'
       preLoaderRoute: typeof AuthedSettingsRouteImport
       parentRoute: typeof AuthedRoute
+    }
+    '/embed/studio': {
+      id: '/embed/studio'
+      path: '/embed/studio'
+      fullPath: '/embed/studio'
+      preLoaderRoute: typeof EmbedStudioRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/m/$slug': {
       id: '/m/$slug'
@@ -432,6 +452,7 @@ const rootRouteChildren: RootRouteChildren = {
   McpRoute: McpRoute,
   PrivacyRoute: PrivacyRoute,
   SignupRoute: SignupRoute,
+  EmbedStudioRoute: EmbedStudioRoute,
   MSlugRoute: MSlugRoute,
   OauthConsentRoute: OauthConsentRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,

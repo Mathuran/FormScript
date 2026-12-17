@@ -1,5 +1,5 @@
 import { Link, useHydrated, useRouteContext, useRouter } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { authClient } from "../lib/auth-client";
 import { ContrastToggle } from "./ContrastToggle";
 import { DiscardDialog } from "./DiscardDialog";
@@ -18,6 +18,13 @@ interface AppHeaderProps {
 
 export const headerButtonClass = "btn";
 
+/** True inside a chat app's frame, where the chat app owns the account. Never during SSR. */
+function useFramed() {
+  const [framed, setFramed] = useState(false);
+  useEffect(() => setFramed(window.self !== window.top), []);
+  return framed;
+}
+
 /** The signed-in header: page title, page controls, who you are, and sign out. */
 export function AppHeader({
   className = "",
@@ -31,6 +38,7 @@ export function AppHeader({
   const hydrated = useHydrated();
   const [isSigningOut, setIsSigningOut] = useState(false);
   const [isConfirming, setIsConfirming] = useState(false);
+  const framed = useFramed();
 
   async function signOut() {
     setIsConfirming(false);
@@ -75,26 +83,30 @@ export function AppHeader({
         {children}
       </div>
       {actions && <div className="titleblock-cell shrink-0 max-sm:order-2">{actions}</div>}
-      <div className="titleblock-cell max-sm:hidden">
-        <p className="max-w-48 truncate text-sm" title={user.email}>
-          {user.name}
-          <span className="text-muted block truncate text-xs">{user.email}</span>
-        </p>
-      </div>
-      <div className="titleblock-cell flex-row items-center gap-2 max-sm:hidden">
-        {accountControls}
-      </div>
-      {/* Phones: the account controls fold into a menu, so the page keeps the screen. */}
-      <details className="header-menu titleblock-cell sm:hidden">
-        <summary className="btn">Menu</summary>
-        <div className="header-menu-panel">
-          <p className="text-sm">
-            {user.name}
-            <span className="text-muted block text-xs break-all">{user.email}</span>
-          </p>
-          {accountControls}
-        </div>
-      </details>
+      {!framed && (
+        <>
+          <div className="titleblock-cell max-sm:hidden">
+            <p className="max-w-48 truncate text-sm" title={user.email}>
+              {user.name}
+              <span className="text-muted block truncate text-xs">{user.email}</span>
+            </p>
+          </div>
+          <div className="titleblock-cell flex-row items-center gap-2 max-sm:hidden">
+            {accountControls}
+          </div>
+          {/* Phones: the account controls fold into a menu, so the page keeps the screen. */}
+          <details className="header-menu titleblock-cell sm:hidden">
+            <summary className="btn">Menu</summary>
+            <div className="header-menu-panel">
+              <p className="text-sm">
+                {user.name}
+                <span className="text-muted block text-xs break-all">{user.email}</span>
+              </p>
+              {accountControls}
+            </div>
+          </details>
+        </>
+      )}
       {isConfirming && (
         <DiscardDialog
           title="Sign out without saving?"

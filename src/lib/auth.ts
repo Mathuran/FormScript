@@ -9,6 +9,7 @@ import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "../db/schema";
 import { fetchClientMetadata } from "./client-metadata-fetch";
+import { embedSignIn } from "./embed-sign-in";
 
 /** The scope an agent needs to read and change the user's models. */
 export const MODELS_SCOPE = "models";
@@ -80,6 +81,8 @@ export function createAuth(env: Env) {
         enableSessionForAPIKeys: false,
         rateLimit: { enabled: true, timeWindow: 60_000, maxRequests: 300 },
       }),
+      // One-time sign-in for the Studio embedded in a chat app's view.
+      embedSignIn(),
       // Must stay last so it sees the cookies set by every other plugin.
       tanstackStartCookies(),
     ],

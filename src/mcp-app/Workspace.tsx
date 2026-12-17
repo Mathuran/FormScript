@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ParameterSliders } from "../components/ParameterSliders";
 import { Viewport3D } from "../components/Viewport3D";
 import { VISIBILITIES, VISIBILITY_LABELS, isVisibility } from "../lib/sharing";
+import { EMBED_READY, EMBED_SIGN_IN } from "../lib/embed";
 import { PYTHON_STARTER_CODE, STARTER_CODE } from "../lib/starter-model";
 import { isWorkspaceModel, isWorkspaceSummary } from "../lib/viewer";
 import {
@@ -66,6 +67,32 @@ function ago(time: number) {
 }
 
 const languageName = (language: string) => (language === "build123d" ? "build123d" : "OpenSCAD");
+
+/** The Studio framed in the workspace, and the one-time token that signs it in. */
+interface EmbeddedStudio {
+  url: string;
+  origin: string;
+  token: string;
+}
+
+function isEmbeddedStudio(value: unknown): value is EmbeddedStudio {
+  if (typeof value !== "object" || value === null) return false;
+  const studio = value as Record<string, unknown>;
+  return (
+    typeof studio.url === "string" &&
+    typeof studio.origin === "string" &&
+    typeof studio.token === "string"
+  );
+}
+
+/**
+ * Whether the host lets this view frame a site from origin. A host that reports nothing gets a
+ * try, with Open in FormScript on screen in case the frame stays empty.
+ */
+function hostAllowsFrame(origin: string) {
+  const allowed = app.getHostCapabilities()?.sandbox?.csp?.frameDomains;
+  return allowed === undefined || allowed.includes(origin);
+}
 
 /** How often the open model is checked for versions saved elsewhere, such as by the agent. */
 const FOLLOW_MS = 4_000;
@@ -197,6 +224,8 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
   const [filter, setFilter] = useState("");
   /** What the last change did, such as "Saved version 6." Problems go in note instead. */
   const [message, setMessage] = useState<string | null>(null);
+  const [studio, setStudio] = useState<EmbeddedStudio | null>(null);
+  const studioFrame = useRef<HTMLIFrameElement>(null);
   /** A version saved elsewhere while the user had unsaved changes here. */
   const [pending, setPending] = useState<Head | null>(null);
 
@@ -472,6 +501,42 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
     ? () => void app.openLink({ url: model.studioUrl ?? "" })
     : null;
 
+  /** Opens the full Studio inside the workspace, or in a browser where the host will not. */
+  async function editInStudio() {
+    if (!model || model.readOnly || !model.studioUrl) return;
+    if (!hostAllowsFrame(new URL(model.studioUrl).origin)) {
+      openStudio?.();
+      return;
+    }
+    const result = await run(() => callTool("studio_sign_in", { model_id: model.id }));
+    const next = result && structured(result, "studio");
+    if (isEmbeddedStudio(next)) setStudio(next);
+  }
+
+  function closeStudio() {
+    setStudio(null);
+    // The Studio saves versions of its own; show the newest.
+    if (model) void openModel(model.id, true);
+  }
+
+  // The embed page says when it is ready, and the token goes to its origin only, once.
+  useEffect(() => {
+    if (!studio) return;
+    let sent = false;
+    function onMessage(event: MessageEvent) {
+      const frame = studioFrame.current?.contentWindow;
+      if (sent || !studio || !frame || event.source !== frame) return;
+      if (event.origin !== studio.origin) return;
+      const data: unknown = event.data;
+      if (typeof data !== "object" || data === null) return;
+      if ((data as Record<string, unknown>).type !== EMBED_READY) return;
+      sent = true;
+      frame.postMessage({ type: EMBED_SIGN_IN, token: studio.token }, studio.origin);
+    }
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [studio]);
+
   const status = pending ? (
     <div role="status" className="border-line flex items-center gap-2 border-b px-3 py-2 text-sm">
       <p className="min-w-0 flex-1">
@@ -640,6 +705,41 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
     );
   }
 
+  if (studio) {
+    return (
+      <main className="bg-surface flex h-dvh flex-col" style={safeAreaStyle(host)}>
+        <header className="border-line flex items-center gap-2 border-b px-3 py-2">
+          <button
+            type="button"
+            className="btn"
+            onClick={closeStudio}
+            aria-label="Back to the workspace"
+          >
+            <span aria-hidden="true">←</span>
+            <span className="max-sm:hidden">Workspace</span>
+          </button>
+          <h1 className="min-w-0 flex-1 truncate font-semibold">
+            {model.title} <span className="text-muted text-sm font-normal">Studio</span>
+          </h1>
+          {openStudio && (
+            <button type="button" className="btn" onClick={openStudio}>
+              <span>
+                Open<span className="max-sm:hidden"> in a browser</span>
+              </span>
+            </button>
+          )}
+          {doneButton}
+        </header>
+        <iframe
+          ref={studioFrame}
+          title={`${model.title} in the FormScript Studio`}
+          src={studio.url}
+          className="min-h-0 w-full flex-1 border-0"
+        />
+      </main>
+    );
+  }
+
   const download = hostDownload(model.title);
   const currentFile = file ?? model.entryFile;
   const source = drafts[currentFile] ?? model.files[currentFile] ?? "";
@@ -680,11 +780,22 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
             </button>
           )
         )}
-        {openStudio && (
-          <button type="button" className="btn max-md:hidden" onClick={openStudio}>
-            Open in FormScript
-          </button>
-        )}
+        {model.readOnly
+          ? openStudio && (
+              <button type="button" className="btn max-md:hidden" onClick={openStudio}>
+                Open in FormScript
+              </button>
+            )
+          : model.studioUrl && (
+              <button
+                type="button"
+                className="btn"
+                disabled={busy}
+                onClick={() => void editInStudio()}
+              >
+                Studio
+              </button>
+            )}
         {doneButton}
       </header>
       {status}

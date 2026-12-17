@@ -13,6 +13,8 @@ import { VIEWER_URI, WORKSPACE_URI } from "../../lib/viewer";
 import { storeExport } from "../exports";
 import { compileOnServer } from "../kernel";
 import { workspace } from "../workspace";
+import { createAuth, mcpResource } from "../../lib/auth";
+import { EMBED_TOKEN_TTL_MS, claudeSandboxHost, embedTokenIdentifier } from "../../lib/embed";
 import { shareUrl } from "../sharing";
 import { listVersions, readFiles } from "../workspace/versions";
 import { READ_ONLY } from "./annotations";
@@ -153,16 +155,64 @@ export function registerViewer(
     "FormScript workspace",
     WORKSPACE_URI,
     { description: "The user's FormScript library, with a 3D editor for each model." },
-    () => ({
+    async () => ({
       contents: [
         {
           uri: WORKSPACE_URI,
           mimeType: RESOURCE_MIME_TYPE,
           text: VIEWER_HTML,
-          _meta: { ui: { csp, prefersBorder: true, preferredDisplayMode: "fullscreen" } },
+          _meta: {
+            ui: {
+              // The workspace can frame the Studio from this site. Claude needs a fixed sandbox
+              // host for that, which the Studio's frame-ancestors header names.
+              csp: { ...csp, frameDomains: [origin] },
+              domain: await claudeSandboxHost(mcpResource(env)),
+              prefersBorder: true,
+              preferredDisplayMode: "fullscreen",
+            },
+          },
         },
       ],
     }),
+  );
+
+  registerAppTool(
+    server,
+    "studio_sign_in",
+    {
+      title: "Sign the embedded Studio in",
+      description:
+        "A one-time token, valid for a minute, that signs the Studio framed inside the workspace into the user's account.",
+      inputSchema: z.object({ model_id: z.string() }),
+      annotations: READ_ONLY,
+      _meta: { ui: { resourceUri: WORKSPACE_URI, visibility: ["app"] } },
+    },
+    async ({ model_id }) => {
+      const model = await findVisible(model_id);
+      if (!model || model.userId !== actor.userId) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: "The Studio opens only the user's own models." }],
+        };
+      }
+      const bytes = crypto.getRandomValues(new Uint8Array(32));
+      const token = btoa(String.fromCharCode(...bytes))
+        .replace(/\+/g, "-")
+        .replace(/\//g, "_")
+        .replace(/=+$/, "");
+      const context = await createAuth(env).$context;
+      await context.internalAdapter.createVerificationValue({
+        identifier: await embedTokenIdentifier(token),
+        value: actor.userId,
+        expiresAt: new Date(Date.now() + EMBED_TOKEN_TTL_MS),
+      });
+      const url = new URL("/embed/studio", env.BETTER_AUTH_URL);
+      url.searchParams.set("model", model.id);
+      return {
+        content: [{ type: "text", text: "Studio sign-in ready." }],
+        structuredContent: { studio: { url: url.href, origin, token } },
+      };
+    },
   );
 
   registerAppTool(
