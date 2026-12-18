@@ -3,7 +3,7 @@ import { useState } from "react";
 import { MAX_REPAIRS } from "../hooks/useAiCad";
 import { MAX_PROMPT_LENGTH } from "../server/ai-cad";
 import { Tooltip } from "./Tooltip";
-import type { FormEvent, KeyboardEvent, RefObject } from "react";
+import type { KeyboardEvent, RefObject, SubmitEvent } from "react";
 import type { AiCadStatus } from "../hooks/useAiCad";
 
 interface PromptBarProps {
@@ -55,7 +55,7 @@ export function PromptBar({
     if (await onSubmit(request)) setPrompt("");
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     void submit();
   }

@@ -111,7 +111,7 @@ function createCompiler(update: (change: Partial<CompilerState>) => void) {
   }
 
   function handleMessage(message: WorkerMessage) {
-    if (!running || message.id !== running.id) return;
+    if (running?.id !== message.id) return;
     if ("started" in message) {
       running.started = true;
       armWatchdog(

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { authClient } from "../lib/auth-client";
 import { safeNextPath } from "../lib/sharing";
 import { SiteHeader } from "./SiteHeader";
-import type { FormEvent } from "react";
+import type { SubmitEvent } from "react";
 
 type Mode = "login" | "signup";
 
@@ -77,7 +77,7 @@ export function AuthForm({ mode }: { mode: Mode }) {
     }
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     void submit(new FormData(event.currentTarget));
   }
