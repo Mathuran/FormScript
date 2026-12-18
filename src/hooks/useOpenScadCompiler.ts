@@ -23,7 +23,8 @@ interface CompileFailure {
 
 /** What became of one `compile` call. */
 export type CompileOutcome =
-  | { status: "compiled" }
+  /** `stlBuffer` is this compile's own result, also when the shared state has moved on. */
+  | { status: "compiled"; stlBuffer: ArrayBuffer }
   | ({ status: "failed" } & CompileFailure)
   /** A newer request replaced this one, or the component unmounted. */
   | { status: "superseded" };
@@ -120,7 +121,7 @@ function createCompiler(update: (change: Partial<CompilerState>) => void) {
       );
     } else if (message.ok) {
       const { stlBuffer, compileMs } = message;
-      settle({ stlBuffer, compileMs, failure: null }, { status: "compiled" });
+      settle({ stlBuffer, compileMs, failure: null }, { status: "compiled", stlBuffer });
     } else if (message.crashed) {
       restart(message.stderr);
     } else {
