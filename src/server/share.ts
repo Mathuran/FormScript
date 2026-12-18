@@ -41,6 +41,7 @@ export const getSharedModel = createServerFn({ method: "GET" })
       description: model.description,
       author: await ownerName(model.userId),
       visibility: model.visibility,
+      license: model.license,
       version: head?.summary.number ?? model.headVersion,
       updatedAt: model.updatedAt.getTime(),
       entryFile: model.entryFile,

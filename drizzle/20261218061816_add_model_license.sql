@@ -1,0 +1,1 @@
+ALTER TABLE `cad_models` ADD `license` text DEFAULT 'CC0-1.0' NOT NULL;
