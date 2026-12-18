@@ -61,11 +61,12 @@ export function useServerCompiler(ref: string | undefined) {
       try {
         const result = await previewModel({ data: { ref, code } });
         if (result.ok) {
-          outcome = { status: "compiled" };
+          const stlBuffer = decode(result.stl);
+          outcome = { status: "compiled", stlBuffer };
           if (!unmountedRef.current && queuedRef.current === null) {
             setState((previous) => ({
               ...previous,
-              stlBuffer: decode(result.stl),
+              stlBuffer,
               compileMs: result.compileMs,
               failure: null,
               needsSignIn: false,

@@ -4,13 +4,13 @@ import { MAX_REPAIRS } from "../hooks/useAiCad";
 import { MAX_PROMPT_LENGTH } from "../server/ai-cad";
 import { Tooltip } from "./Tooltip";
 import type { FormEvent, KeyboardEvent, RefObject } from "react";
-import type { AiCadStatus } from "../hooks/useAiCad";
+import type { AiCadStatus, VisualCheckOutcome } from "../hooks/useAiCad";
 
 interface PromptBarProps {
   status: AiCadStatus;
   isBusy: boolean;
   /** Resolves to whether the prompt worked. The text is kept if it did not. */
-  onSubmit: (prompt: string) => Promise<boolean>;
+  onSubmit: (prompt: string, checkVisually: boolean) => Promise<boolean>;
   onCancel: () => void;
   /** Null when there is nothing to go back to. */
   onUndo: (() => void) | null;
@@ -28,11 +28,47 @@ function describeProgress(status: AiCadStatus) {
       return "Compiling in WASM...";
     case "repairing":
       return `Auto-fixing compiler error (${status.attempt}/${MAX_REPAIRS})...`;
+    case "checking":
+      return "Checking pictures of the model against your request...";
+    case "revising":
+      return `Fixing what the visual check found: ${status.issues.join(" ")}`;
     case "done":
       return status.summary;
     default:
       return null;
   }
+}
+
+/** The visual check's verdict, as one line under the summary. */
+function VisualCheckNote({ check }: { check: VisualCheckOutcome }) {
+  if (check.status === "skipped") {
+    return <p className="text-muted">Visual check skipped: {check.reason}</p>;
+  }
+  if (check.matches) {
+    return (
+      <p className="text-muted">
+        <span className="font-semibold">
+          {check.revised ? "Fixed after the visual check." : "Visual check passed."}
+        </span>{" "}
+        {check.note}
+      </p>
+    );
+  }
+  return (
+    <div className="alert">
+      <p className="font-semibold">
+        {check.revised
+          ? "The visual check still sees a problem:"
+          : "The visual check sees a problem:"}{" "}
+        {check.note}
+      </p>
+      <ul className="list-disc pl-5">
+        {check.issues.map((issue) => (
+          <li key={issue}>{issue}</li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 export function PromptBar({
@@ -48,11 +84,12 @@ export function PromptBar({
   // Submitting before hydration would be a native form post, so hold the button until then.
   const hydrated = useHydrated();
   const [prompt, setPrompt] = useState("");
+  const [checkVisually, setCheckVisually] = useState(true);
 
   async function submit() {
     const request = prompt.trim();
     if (!request || isBusy) return;
-    if (await onSubmit(request)) setPrompt("");
+    if (await onSubmit(request, checkVisually)) setPrompt("");
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -110,6 +147,24 @@ export function PromptBar({
           }
           className="field read-only:text-muted field-sizing-content max-h-32 min-h-10 min-w-0 flex-[1_1_12rem] resize-none"
         />
+        <Tooltip
+          label="Show pictures of the result to a vision model, and fix what it finds"
+          align="end"
+          side="bottom"
+        >
+          {(describedBy) => (
+            <label className="label flex min-h-10 shrink-0 items-center gap-2">
+              <input
+                type="checkbox"
+                checked={checkVisually}
+                onChange={(event) => setCheckVisually(event.target.checked)}
+                disabled={isBusy}
+                aria-describedby={describedBy}
+              />
+              Visual check
+            </label>
+          )}
+        </Tooltip>
         {isBusy ? (
           <button type="button" onClick={onCancel} className="btn btn-lg">
             Cancel
@@ -147,6 +202,11 @@ export function PromptBar({
           </button>
         )}
       </div>
+      {status.phase === "done" && status.check && (
+        <div className="text-sm">
+          <VisualCheckNote check={status.check} />
+        </div>
+      )}
     </form>
   );
 }
