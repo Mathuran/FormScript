@@ -309,6 +309,11 @@ Each model is private (owner and the owner's agents), unlisted (anyone with its 
 `/m/<slug>` that opens a read-only page with the 3D view, sliders that change only the local
 preview, and a Fork button. Viewers never see the owner's prompts.
 
+Every model carries an open license, shown on its shared page. The default is
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/): a public domain dedication, so anyone
+may print, sell or remix a design with no strings attached. Owners can pick CC BY 4.0 or CC BY-SA 4.0
+in the Share panel instead, and a fork keeps its original's license.
+
 Anyone signed in can fork a model they can see. The copy is private, keeps all its files and links
 back to the original, which counts its forks. `/gallery` lists public models with search. A public
 model's thumbnail is the iso view of its newest version, rendered by the same server compile and
