@@ -1,0 +1,35 @@
+name: Feature
+description: A scoped capability that is ready, or nearly ready, to build.
+title: ""
+labels: ["type: feature", "stage: ready"]
+body:
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Outcome
+      description: What a user or agent can do once this ships.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: The checks that decide whether it is done.
+      value: |
+        - [ ]
+    validations:
+      required: true
+  - type: textarea
+    id: approach
+    attributes:
+      label: Approach
+      description: The rough design, files likely to change, and anything in CLAUDE.md it touches.
+  - type: textarea
+    id: tasks
+    attributes:
+      label: Tasks
+      description: Break it into Task issues and add them as sub-issues of this one. List them here until they exist.
+  - type: textarea
+    id: out
+    attributes:
+      label: Out of scope
