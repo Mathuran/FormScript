@@ -126,7 +126,7 @@ export const cadModels = sqliteTable(
     scadCode: text("scadCode").notNull(),
     promptHistoryJson: text("promptHistoryJson").notNull().default("[]"),
     /** The modeling language of every file in the model. */
-    language: text("language", { enum: ["openscad", "build123d"] })
+    language: text("language", { enum: ["openscad", "build123d", "jscad"] })
       .notNull()
       .default("openscad"),
     /** The file that compiles to the model. Its source is mirrored in `scadCode`. */

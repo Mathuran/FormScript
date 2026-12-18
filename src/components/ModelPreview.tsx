@@ -2,6 +2,7 @@ import { ClientOnly } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useOpenScadCompiler } from "../hooks/useOpenScadCompiler";
 import { useServerCompiler } from "../hooks/useServerCompiler";
+import { compilesInBrowser } from "../lib/kernel";
 import { parseParameters, updateParameter } from "../lib/parameters";
 import { ParameterSliders } from "./ParameterSliders";
 import { Viewport3D } from "./Viewport3D";
@@ -10,8 +11,8 @@ import type { KernelLanguage } from "../lib/kernel";
 const SLIDER_DEBOUNCE_MS = 150;
 
 /**
- * A 3D view of a model with its Customizer sliders. OpenSCAD compiles in the browser; other
- * kernels compile on the server for a signed-in viewer, which needs `modelRef`. Slider changes
+ * A 3D view of a model with its Customizer sliders. OpenSCAD and JSCAD compile in the browser;
+ * build123d compiles on the server for a signed-in viewer, which needs `modelRef`. Slider changes
  * only affect this preview; nothing is saved.
  */
 export function ModelPreview({
@@ -31,9 +32,9 @@ export function ModelPreview({
 }) {
   const [code, setCode] = useState(source);
   const parameters = useMemo(() => parseParameters(code, language), [code, language]);
-  const browserCompiler = useOpenScadCompiler();
+  const browserCompiler = useOpenScadCompiler(language === "jscad" ? "jscad" : "openscad");
   const serverCompiler = useServerCompiler(modelRef);
-  const inBrowser = language === "openscad";
+  const inBrowser = compilesInBrowser(language);
   const { compile, isCompiling, stlBuffer, compileMs, failure } = inBrowser
     ? browserCompiler
     : serverCompiler;

@@ -1,16 +1,19 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { StudioWorkbench } from "../../../components/StudioWorkbench";
-import { PYTHON_STARTER_CODE, STARTER_CODE } from "../../../lib/starter-model";
+import { JSCAD_STARTER_CODE, PYTHON_STARTER_CODE, STARTER_CODE } from "../../../lib/starter-model";
 import { findTemplate } from "../../../lib/templates";
 import type { TemplateId } from "../../../lib/templates";
 
 export const Route = createFileRoute("/_authed/studio/new")({
   validateSearch: (
     search: Record<string, unknown>,
-  ): { template?: TemplateId; language?: "build123d" } => {
+  ): { template?: TemplateId; language?: "build123d" | "jscad" } => {
     const template = findTemplate(search.template);
     if (template) return { template: template.id };
-    return search.language === "build123d" ? { language: "build123d" } : {};
+    if (search.language === "build123d" || search.language === "jscad") {
+      return { language: search.language };
+    }
+    return {};
   },
   component: NewModel,
 });
@@ -26,6 +29,15 @@ function NewModel() {
       promptHistory: [],
     };
     return <StudioWorkbench key="build123d" model={model} />;
+  }
+  if (search.language === "jscad") {
+    const model = {
+      title: "New JSCAD model",
+      scadCode: JSCAD_STARTER_CODE,
+      language: "jscad" as const,
+      promptHistory: [],
+    };
+    return <StudioWorkbench key="jscad" model={model} />;
   }
   const model = {
     title: template?.title ?? "New model",

@@ -196,7 +196,7 @@ const routes: Array<{ method: string; pattern: RegExp; run: Route }> = [
       }
       const language = input.language ?? "openscad";
       if (!isKernelLanguage(language)) {
-        throw new ApiError(400, "language must be openscad or build123d.");
+        throw new ApiError(400, "language must be openscad, build123d or jscad.");
       }
       const files = fileMap(input.files, false) as Record<string, string>;
       const entry =

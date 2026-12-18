@@ -193,7 +193,9 @@ export class CadKernel extends DurableObject<Env> {
     const built =
       request.language === "build123d"
         ? await this.#buildPython(container, files, job, request, signal)
-        : await this.#buildOpenScad(container, files, job, request, signal);
+        : request.language === "jscad"
+          ? await this.#buildJscad(container, files, job, request, signal)
+          : await this.#buildOpenScad(container, files, job, request, signal);
     if (!built.ok) return built;
     const { stl, stats, diagnostics, echoes, compileMs, step } = built;
 
@@ -345,6 +347,80 @@ export class CadKernel extends DurableObject<Env> {
       ok: true,
       stl,
       ...(step ? { step } : {}),
+      stats: {
+        boundingBox: result.bbox,
+        volume: Math.round(result.volume * 1000) / 1000,
+        triangles: mesh.triangles,
+        manifold: mesh.manifold,
+      },
+      diagnostics: [],
+      echoes: result.echoes,
+      compileMs,
+    };
+  }
+
+  /**
+   * JSCAD in Node. The model runs under Node's permission model: it may read the library and its
+   * own job folder and write only there, with no child processes or workers. The container has
+   * no network either.
+   */
+  async #buildJscad(
+    container: Container,
+    files: Files,
+    job: string,
+    request: KernelRequest,
+    signal: AbortSignal,
+  ): Promise<Built> {
+    const asKernel = { user: KERNEL_USER, signal };
+    const startedAt = Date.now();
+    const run = await this.#exec(container, job, signal, [
+      "/usr/local/bin/node",
+      "--max-old-space-size=2048",
+      "--permission",
+      "--allow-fs-read=/opt/formscript/",
+      "--allow-fs-read=/opt/jscad/",
+      `--allow-fs-read=${job}/`,
+      `--allow-fs-write=${job}/`,
+      "/opt/formscript/run_jscad.cjs",
+      request.entry,
+    ]);
+    const compileMs = Date.now() - startedAt;
+    const log = run.output.slice(-MAX_LOG_LENGTH);
+    if (run.exitCode >= 128) {
+      return refuse(
+        "crashed",
+        `Node was stopped (exit code ${run.exitCode}), most likely out of memory. Try a simpler model.`,
+      );
+    }
+    // run_jscad.cjs writes the same result.json as the build123d runner.
+    const report = await readOptional(files, `${job}/result.json`, asKernel);
+    const result = report ? readPythonResult(new TextDecoder().decode(report)) : null;
+    if (!result) {
+      return {
+        ok: false,
+        reason: "source",
+        diagnostics: [{ severity: "error", message: "The build stopped without a result." }],
+        log,
+        compileMs,
+      };
+    }
+    if (!result.ok) {
+      return { ok: false, reason: "source", diagnostics: result.diagnostics, log, compileMs };
+    }
+    const stl = await readOptional(files, `${job}/out.stl`, asKernel);
+    if (!stl || stl.byteLength <= 84) {
+      return {
+        ok: false,
+        reason: "source",
+        diagnostics: [{ severity: "error", message: "The model produced no 3D geometry." }],
+        log,
+        compileMs,
+      };
+    }
+    const mesh = analyzeStl(stl);
+    return {
+      ok: true,
+      stl,
       stats: {
         boundingBox: result.bbox,
         volume: Math.round(result.volume * 1000) / 1000,

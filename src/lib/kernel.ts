@@ -3,7 +3,7 @@
  * types and limits only.
  */
 
-export const KERNEL_LANGUAGES = ["openscad", "build123d"] as const;
+export const KERNEL_LANGUAGES = ["openscad", "build123d", "jscad"] as const;
 export type KernelLanguage = (typeof KERNEL_LANGUAGES)[number];
 
 export const LANGUAGE_INFO: Record<
@@ -12,7 +12,11 @@ export const LANGUAGE_INFO: Record<
 > = {
   openscad: { name: "OpenSCAD", extension: ".scad", defaultEntry: "main.scad" },
   build123d: { name: "build123d (Python)", extension: ".py", defaultEntry: "main.py" },
+  jscad: { name: "JSCAD (JavaScript)", extension: ".js", defaultEntry: "main.js" },
 };
+
+/** Kernels that also compile in the browser, for an instant preview. The rest compile on the server. */
+export const compilesInBrowser = (language: KernelLanguage) => language !== "build123d";
 
 export function isKernelLanguage(value: unknown): value is KernelLanguage {
   return typeof value === "string" && (KERNEL_LANGUAGES as ReadonlyArray<string>).includes(value);
