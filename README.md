@@ -318,6 +318,20 @@ Agents get the same rules: `share_model` sets visibility (owner only), `search_g
 public models, and `read_file`, `render`, `inspect`, `export` and `fork_model` accept a share link
 for someone else's model. Editing tools work only on the user's own models.
 
+### OpenSCAD libraries
+
+OpenSCAD models can use [BOSL2](https://github.com/BelfrySCAD/BOSL2) (BSD 2-Clause) for proven
+threads, gears, screws and rounded shapes, starting with `include <BOSL2/std.scad>`. One pinned copy
+lives in `containers/kernel/libraries/BOSL2`, and both compilers use it:
+
+- **Browser.** A Vite plugin (`scripts/openscad-libraries-plugin.ts`) serves the folder as
+  `/openscad/libraries/BOSL2.json`. The WASM worker fetches it only when a model includes BOSL2,
+  keeps it in memory, and writes it into OpenSCAD's in-memory filesystem before each compile.
+- **Kernel container.** The Dockerfile copies the folder into OpenSCAD's built-in library path.
+
+The AI system prompt allows BOSL2 and no other library. To move to a newer release, run
+`pnpm vendor:bosl2 <tag>`, such as `v2.0.793`, and rebuild the kernel image.
+
 ### Interface
 
 A blueprint-and-chalk design system with a high-contrast mode. See
@@ -333,12 +347,6 @@ None of these is built yet.
 Capture the model from several angles with an offscreen Three.js renderer and send the images to a
 vision model with the original prompt. It would check what the compiler cannot, such as a missing
 hole or a lid that does not fit, and feed corrections into the existing repair loop.
-
-### BOSL2 in the worker
-
-Write [BOSL2](https://github.com/BelfrySCAD/BOSL2) into the worker's in-memory filesystem (MEMFS)
-before each compile, so models can use proven threads, gears and rounded shapes. The system prompt
-currently forbids libraries and would need to change with it.
 
 ## 4. Local setup guide
 
