@@ -29,15 +29,15 @@ function Root() {
   const [problem, setProblem] = useState<string | null>(null);
 
   useEffect(() => {
-    app.ontoolresult = (result) => {
+    app.addEventListener("toolresult", (result) => {
       const next = mountedFrom(result);
       if (next) setMounted(next);
-    };
-    app.onhostcontextchanged = (update) => {
+    });
+    app.addEventListener("hostcontextchanged", (update) => {
       applyHostStyles(update);
       if (update.theme) setTheme(update.theme);
       setHost((current) => ({ ...current, ...update }));
-    };
+    });
     applyDocumentTheme(deviceTheme());
     void connect()
       .then(() => {

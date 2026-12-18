@@ -4,7 +4,7 @@ import { AppHeader } from "../../components/AppHeader";
 import { useErrorToast } from "../../components/toast";
 import { authClient } from "../../lib/auth-client";
 import { createApiKey, getConnectedAgents, revokeAgent } from "../../server/account";
-import type { FormEvent } from "react";
+import type { SubmitEvent } from "react";
 
 const DATE_FORMAT = new Intl.DateTimeFormat("en-US", {
   dateStyle: "medium",
@@ -30,7 +30,7 @@ function Settings() {
   const [password, setPassword] = useState("");
   const navigate = useNavigate();
 
-  async function deleteAccount(event: FormEvent<HTMLFormElement>) {
+  async function deleteAccount(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy("delete");
     try {
@@ -47,7 +47,7 @@ function Settings() {
     }
   }
 
-  async function makeKey(event: FormEvent<HTMLFormElement>) {
+  async function makeKey(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy("create");
     try {

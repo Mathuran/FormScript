@@ -81,5 +81,5 @@ export function unifiedDiff(path: string, before: string | undefined, after: str
     }
     index = end;
   }
-  return header + lines.join("\n") + "\n";
+  return `${header}${lines.join("\n")}\n`;
 }
