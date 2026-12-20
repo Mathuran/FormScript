@@ -288,9 +288,15 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
     void compile(beforePrompt.scadCode);
   }
 
-  function submitPrompt(prompt: string) {
+  function submitPrompt(prompt: string, checkVisually: boolean) {
     pendingPromptRef.current = prompt;
-    return generate(prompt, code, selections);
+    return generate({
+      prompt,
+      currentCode: code,
+      selections,
+      earlierPrompts: promptHistory,
+      checkVisually,
+    });
   }
 
   function addSelection(selection: NewSelection) {

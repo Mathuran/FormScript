@@ -75,7 +75,8 @@ function defaultParameters(exported: Record<string, unknown>) {
   const params: Record<string, unknown> = {};
   const { getParameterDefinitions } = exported;
   if (typeof getParameterDefinitions !== "function") return params;
-  const definitions: unknown = getParameterDefinitions();
+  // A plain call on a `Function` is untyped; `Reflect.apply` takes it and returns a value to check.
+  const definitions: unknown = Reflect.apply(getParameterDefinitions, undefined, []);
   if (!Array.isArray(definitions)) return params;
   for (const definition of definitions as Array<unknown>) {
     if (!isRecord(definition) || typeof definition.name !== "string") continue;

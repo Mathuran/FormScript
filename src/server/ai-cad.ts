@@ -1,14 +1,11 @@
 import { createServerFn } from "@tanstack/react-start";
-import { env } from "cloudflare:workers";
 import { MAX_SELECTIONS, describeFacing } from "../lib/selection";
 import { getSession } from "../lib/session";
 import { AI_LIMIT_USD, reserveSpend, settleSpend } from "./ai-budget";
-import type { Bounds, SelectionPayload, Vec3 } from "../lib/selection";
+import { readBounds, readImage, readNumber, readText, readVec3 } from "./ai-input";
+import { isRecord, requestCompletion } from "./openrouter";
+import type { Bounds, SelectionPayload } from "../lib/selection";
 
-const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
-// Must support structured outputs. If you change it, check RESERVATION_USD in ai-budget.ts.
-// OpenRouter no longer serves anthropic/claude-sonnet-4.
-const MODEL = "anthropic/claude-sonnet-5.5";
 const MAX_OUTPUT_TOKENS = 16_000;
 const REQUEST_TIMEOUT_MS = 120_000;
 
@@ -17,9 +14,9 @@ export const MAX_PROMPT_LENGTH = 2_000;
 const MAX_CODE_LENGTH = 60_000;
 const MAX_STDERR_LENGTH = 20_000;
 const MAX_VIEW_LENGTH = 100;
-/** The browser sends JPEGs of at most 1024 pixels a side, which stay well below this. */
-const MAX_IMAGE_LENGTH = 600_000;
-const IMAGE_PREFIX = "data:image/jpeg;base64,";
+/** Also what the visual check may report. */
+export const MAX_ISSUES = 8;
+export const MAX_ISSUE_LENGTH = 500;
 
 export type GenerateScadInput =
   /** `currentCode` is the model on screen and `selections` the parts of it the user marked. */
@@ -30,7 +27,9 @@ export type GenerateScadInput =
       selections: Array<SelectionPayload>;
     }
   /** `prompt` is the request that led to `failingCode`, so a fix keeps what was asked for. */
-  | { mode: "repair"; prompt: string; failingCode: string; stderr: string };
+  | { mode: "repair"; prompt: string; failingCode: string; stderr: string }
+  /** `issues` are what the visual check saw wrong in pictures of `currentCode`'s model. */
+  | { mode: "revise"; prompt: string; currentCode: string; issues: Array<string> };
 
 export interface GeneratedModel {
   title: string;
@@ -70,6 +69,8 @@ const SELECTION_INSTRUCTION = `The user has marked parts of the model on their s
 - The request is a change to the current code, never a new object. If the marked part is one of several made by a loop or a reused module, change only that one unless the request says otherwise.
 - Start the summary by naming the part you took the selection to be, in everyday words.`;
 
+const REVISE_INSTRUCTION = `The code compiles, but a reviewer looked at pictures of the result next to the request and found the problems listed in <visual_issues>. Change the code to fix them. Keep everything else as it is, including variable names and values the request did not ask to change. The summary describes the model, not the fix.`;
+
 const REPAIR_INSTRUCTION = `Fix the syntax or CSG errors indicated by this OpenSCAD compiler trace. Keep the design, variable names and values unless they cause the error, and say in the summary what the model is, not what you fixed.`;
 
 const RESPONSE_FORMAT = {
@@ -89,53 +90,6 @@ const RESPONSE_FORMAT = {
     },
   },
 } as const;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
-function readText(input: Record<string, unknown>, field: string, maxLength: number) {
-  const value = input[field];
-  if (typeof value !== "string") throw new Error(`Expected ${field} to be text.`);
-  if (value.length > maxLength) {
-    throw new Error(`Expected ${field} to be at most ${maxLength} characters.`);
-  }
-  return value;
-}
-
-function readNumber(input: Record<string, unknown>, field: string) {
-  const value = input[field];
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw new Error(`Expected ${field} to be a number.`);
-  }
-  return value;
-}
-
-function readVec3(input: Record<string, unknown>, field: string): Vec3 {
-  const value = input[field];
-  if (!Array.isArray(value) || value.length !== 3) {
-    throw new Error(`Expected ${field} to be three numbers.`);
-  }
-  const items: ReadonlyArray<unknown> = value;
-  const [x, y, z] = items;
-  const parts = { x, y, z };
-  return [readNumber(parts, "x"), readNumber(parts, "y"), readNumber(parts, "z")];
-}
-
-function readBounds(input: unknown): Bounds {
-  if (!isRecord(input)) throw new Error("Expected the bounds of a selection.");
-  return {
-    min: readVec3(input, "min"),
-    max: readVec3(input, "max"),
-    centre: readVec3(input, "centre"),
-  };
-}
-
-function readImage(input: Record<string, unknown>, field: string) {
-  const image = readText(input, field, MAX_IMAGE_LENGTH);
-  if (!image.startsWith(IMAGE_PREFIX)) throw new Error(`Expected ${field} to be a JPEG.`);
-  return image;
-}
 
 function readSelection(input: unknown): SelectionPayload {
   if (!isRecord(input)) throw new Error("Expected a selection.");
@@ -164,6 +118,14 @@ function readSelections(input: unknown): Array<SelectionPayload> {
   return input.map(readSelection);
 }
 
+function readIssues(input: unknown): Array<string> {
+  if (!Array.isArray(input) || input.length === 0 || input.length > MAX_ISSUES) {
+    throw new Error(`Expected 1 to ${MAX_ISSUES} issues.`);
+  }
+  const issues: Array<unknown> = input;
+  return issues.map((issue) => readText({ issue }, "issue", MAX_ISSUE_LENGTH).trim());
+}
+
 function validateInput(input: unknown): GenerateScadInput {
   if (!isRecord(input)) throw new Error("Expected a generation request.");
   const prompt = readText(input, "prompt", MAX_PROMPT_LENGTH).trim();
@@ -181,7 +143,15 @@ function validateInput(input: unknown): GenerateScadInput {
     const failingCode = readText(input, "failingCode", Infinity);
     return { mode: "repair", prompt, failingCode, stderr: readText(input, "stderr", Infinity) };
   }
-  throw new Error("Expected mode to be generate or repair.");
+  if (input.mode === "revise") {
+    return {
+      mode: "revise",
+      prompt,
+      currentCode: readText(input, "currentCode", Infinity),
+      issues: readIssues(input.issues),
+    };
+  }
+  throw new Error("Expected mode to be generate, repair or revise.");
 }
 
 const describeBounds = ({ min, max, centre }: Bounds) =>
@@ -207,6 +177,19 @@ function describeSelection({ id, marked, faces, view, contextImage, cropImage }:
 }
 
 function buildMessages(input: GenerateScadInput) {
+  if (input.mode === "revise") {
+    return [
+      { role: "system", content: `${SYSTEM_PROMPT}\n\n${REVISE_INSTRUCTION}` },
+      {
+        role: "user",
+        content: [
+          `<request>\n${input.prompt}\n</request>`,
+          `<current_code>\n${input.currentCode}\n</current_code>`,
+          `<visual_issues>\n${input.issues.map((issue) => `- ${issue}`).join("\n")}\n</visual_issues>`,
+        ].join("\n\n"),
+      },
+    ];
+  }
   if (input.mode === "repair") {
     return [
       { role: "system", content: `${SYSTEM_PROMPT}\n\n${REPAIR_INSTRUCTION}` },
@@ -249,41 +232,6 @@ function buildMessages(input: GenerateScadInput) {
   ];
 }
 
-function describeFailure(status: number) {
-  if (status === 401 || status === 403) return "AI generation is not set up correctly.";
-  if (status === 402) return "AI generation is out of credits.";
-  if (status === 429) return "The AI service is busy. Wait a moment and try again.";
-  return "The AI service could not complete the request. Please try again.";
-}
-
-/** Reads the model out of an OpenRouter response, or explains why there isn't one. */
-function readCompletion(status: number, body: unknown): GenerateScadResult {
-  const choices = isRecord(body) && Array.isArray(body.choices) ? body.choices : [];
-  const choice: unknown = choices[0];
-  // A failure during generation arrives with status 200, on the body or on the choice.
-  const failure =
-    (isRecord(body) ? body.error : undefined) ?? (isRecord(choice) ? choice.error : undefined);
-  if (status !== 200 || isRecord(failure)) {
-    const code = isRecord(failure) && typeof failure.code === "number" ? failure.code : status;
-    const detail = isRecord(failure) ? failure.message : undefined;
-    console.error("OpenRouter request failed", { status, code, detail });
-    return { ok: false, error: describeFailure(code) };
-  }
-
-  if (isRecord(choice) && choice.finish_reason === "length") {
-    return { ok: false, error: "That model was too long to finish. Ask for something simpler." };
-  }
-  const message = isRecord(choice) ? choice.message : undefined;
-  const content = isRecord(message) ? message.content : undefined;
-  const model = typeof content === "string" ? parseModel(content) : null;
-  if (!model) {
-    const finishReason = isRecord(choice) ? choice.finish_reason : undefined;
-    console.error("OpenRouter returned no usable model", { finishReason });
-    return { ok: false, error: "The AI did not return a model. Try rewording your request." };
-  }
-  return { ok: true, model };
-}
-
 function parseModel(content: string): GeneratedModel | null {
   let parsed: unknown;
   try {
@@ -299,53 +247,29 @@ function parseModel(content: string): GeneratedModel | null {
   return scadCode.trim() ? { title, summary, scadCode } : null;
 }
 
-/** What the request cost, or null if OpenRouter did not say. */
-function readCostUsd(status: number, body: unknown): number | null {
-  const usage = isRecord(body) ? body.usage : undefined;
-  if (!isRecord(usage) || typeof usage.cost !== "number") {
-    // OpenRouter does not charge for requests it rejects.
-    return status === 200 ? null : 0;
-  }
-  // With your own provider key on OpenRouter, `cost` is only its fee and the provider bills the rest.
-  const details = usage.is_byok === true ? usage.cost_details : undefined;
-  const upstream = isRecord(details) ? details.upstream_inference_cost : undefined;
-  return usage.cost + (typeof upstream === "number" ? upstream : 0);
-}
-
-/** `costUsd` is null when unknown, such as after a timeout, which the provider may still bill. */
 async function requestModel(
   input: GenerateScadInput,
 ): Promise<{ result: GenerateScadResult; costUsd: number | null }> {
-  try {
-    const response = await fetch(OPENROUTER_URL, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${env.OPENROUTER_API_KEY}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: MODEL,
-        max_tokens: MAX_OUTPUT_TOKENS,
-        messages: buildMessages(input),
-        response_format: RESPONSE_FORMAT,
-        // Only use providers that enforce the JSON schema.
-        provider: { require_parameters: true },
-      }),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-    const body: unknown = await response.json();
-    return {
-      result: readCompletion(response.status, body),
-      costUsd: readCostUsd(response.status, body),
-    };
-  } catch (error) {
-    console.error("OpenRouter request failed", error);
-    const timedOut = error instanceof Error && error.name === "TimeoutError";
-    const message = timedOut
-      ? "The AI took too long to answer. Try a simpler request."
-      : "Could not reach the AI service. Please try again.";
-    return { result: { ok: false, error: message }, costUsd: null };
+  const { completion, costUsd } = await requestCompletion({
+    messages: buildMessages(input),
+    responseFormat: RESPONSE_FORMAT,
+    maxTokens: MAX_OUTPUT_TOKENS,
+    timeoutMs: REQUEST_TIMEOUT_MS,
+  });
+  if (!completion.ok) return { result: completion, costUsd };
+  if (completion.finishReason === "length") {
+    const error = "That model was too long to finish. Ask for something simpler.";
+    return { result: { ok: false, error }, costUsd };
   }
+  const model = completion.content === null ? null : parseModel(completion.content);
+  if (!model) {
+    console.error("OpenRouter returned no usable model", {
+      finishReason: completion.finishReason,
+    });
+    const error = "The AI did not return a model. Try rewording your request.";
+    return { result: { ok: false, error }, costUsd };
+  }
+  return { result: { ok: true, model }, costUsd };
 }
 
 /** Writes or edits an OpenSCAD model from a prompt, or repairs one that did not compile. */

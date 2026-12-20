@@ -18,8 +18,8 @@ FormScript narrows both:
 - **The compiler is the check.** Every generated model is compiled in your browser with OpenSCAD
   WebAssembly. If it fails, the compiler's `stderr` goes back to the model for a fix.
 
-This limits hallucinations rather than removing them: code that compiles can still be the wrong
-shape. The roadmap's visual validation addresses that gap.
+- **Pictures are the second check.** Code that compiles can still be the wrong shape, so a vision
+  model looks at renders of the result next to your request and sends what it finds back for a fix.
 
 ## 2. Implemented architecture
 
@@ -29,6 +29,8 @@ prompt ──► server function (Workers) ──► OpenRouter ──► { titl
              ┌──────────────── stderr, up to 2 repairs ◄──────┤
              ▼                                                ▼
 sliders ◄── parameter scanner ◄── scadCode ──► Web Worker (OpenSCAD WASM) ──► STL ──► Three.js
+                                                              ▲                        │
+                                     issues, 1 revision ──────┴── vision model ◄── 4 renders
 ```
 
 ### Full-stack TypeScript on the edge
@@ -78,6 +80,25 @@ other character.
 JSON schema. [useAiCad.ts](src/hooks/useAiCad.ts) compiles the result and, if OpenSCAD rejects it,
 sends the code and `stderr` back, at most twice. Failures that changing code cannot fix, such as the
 compiler not loading, are not retried.
+
+### Visual validation
+
+Code that compiles can still be the wrong shape: a missing hole, three ribs instead of four, a
+70 mm part that should be 50. After a model compiles, [model-views.ts](src/lib/model-views.ts)
+renders it offscreen with Three.js from four sides (isometric, front, right, top), with orthographic
+cameras on white and dark edge lines so proportions read true. The pictures, the measured bounding
+box, the code and the prompts behind the model go to a vision model
+([visual-check.ts](src/server/visual-check.ts)), which answers with a strict JSON verdict:
+whether it matches, a one-line note for the user, and concrete issues.
+
+Issues go back to the generator as a `revise` request, once, then the result is compiled (with the
+usual compiler repairs) and checked again. If the revision does not compile, the checked model comes
+back. The prompt bar shows the verdict: passed, fixed after the check, or the issues still seen. A
+check that cannot run, such as when the budget is spent, never undoes a model that compiled.
+
+The check is on by default and can be turned off with the "Visual check" box next to Generate. It
+reports only problems it can see or measure against the request, not style choices. Each check is
+one more AI request against the same budget.
 
 Spending is capped at $20 per user in total. Each request reserves its worst-case cost in a single
 SQL statement, then settles to the real cost, so parallel requests cannot pass the cap together.
@@ -385,13 +406,7 @@ needs no account.
 
 ## 3. Roadmap and architectural extensions for the Casper Studios team
 
-None of these is built yet.
-
-### Visual validation
-
-Capture the model from several angles with an offscreen Three.js renderer and send the images to a
-vision model with the original prompt. It would check what the compiler cannot, such as a missing
-hole or a lid that does not fit, and feed corrections into the existing repair loop.
+Both items first listed here, visual validation and BOSL2, are now built and described in section 2.
 
 ## 4. Local setup guide
 
