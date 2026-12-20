@@ -2,6 +2,7 @@ import { Link, createFileRoute, notFound, useHydrated, useNavigate } from "@tans
 import { useState } from "react";
 import { ModelPreview } from "../../components/ModelPreview";
 import { SiteHeader } from "../../components/SiteHeader";
+import { compilesInBrowser } from "../../lib/kernel";
 import { LICENSE_INFO } from "../../lib/sharing";
 import { forkModel } from "../../server/models";
 import { getSharedModel } from "../../server/share";
@@ -34,7 +35,8 @@ function SharedModel() {
   const [error, setError] = useState<string | null>(null);
   const here = `/m/${model.slug}`;
   // Server compiles need an account, so visitors see a build123d model's gallery picture.
-  const pictureOnly = model.language !== "openscad" && !model.signedIn && model.thumbnail !== null;
+  const pictureOnly =
+    !compilesInBrowser(model.language) && !model.signedIn && model.thumbnail !== null;
 
   async function fork() {
     setForking(true);

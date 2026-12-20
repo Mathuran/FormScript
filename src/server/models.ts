@@ -72,7 +72,7 @@ function validateModel(input: unknown): SaveModelInput {
   if (typeof input !== "object" || input === null) throw new Error("Expected a model.");
   const { id, title, scadCode, language, promptHistory } = input as Record<string, unknown>;
   if (language !== undefined && !isKernelLanguage(language)) {
-    throw new Error("Expected openscad or build123d.");
+    throw new Error("Expected openscad, build123d or jscad.");
   }
 
   if (id !== undefined && typeof id !== "string") throw new Error("Expected id to be text.");

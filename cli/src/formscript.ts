@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { existsSync, watch } from "node:fs";
 import { chmod, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, extname, join, relative, resolve, sep } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 
@@ -152,15 +152,20 @@ async function readLink(dir: string): Promise<Link> {
 const writeLink = (dir: string, link: Link) =>
   writeFile(join(dir, LINK_FILE), `${JSON.stringify(link, null, 2)}\n`);
 
-/** Source files: OpenSCAD and Python (build123d). */
-const SOURCE_FILE = /\.(scad|py)$/;
+/** Source files: OpenSCAD, Python (build123d) and JavaScript (JSCAD). */
+const SOURCE_FILE = /\.(scad|py|js)$/;
 
-/** Every source file under the folder, by path with forward slashes. */
-async function readLocal(dir: string): Promise<Record<string, string>> {
+/**
+ * Every source file under the folder, by path with forward slashes. A linked folder passes its
+ * model's entry file, so only files in that model's language count.
+ */
+async function readLocal(dir: string, entryFile?: string): Promise<Record<string, string>> {
+  const extension = entryFile === undefined ? undefined : extname(entryFile);
   const files: Record<string, string> = {};
   const entries = await readdir(dir, { recursive: true, withFileTypes: true });
   for (const entry of entries) {
     if (!entry.isFile() || !SOURCE_FILE.test(entry.name)) continue;
+    if (extension !== undefined && extname(entry.name) !== extension) continue;
     const full = join(entry.parentPath, entry.name);
     const path = relative(dir, full).split(sep).join("/");
     if (
@@ -274,7 +279,7 @@ async function list() {
   }>(config, "GET", "models");
   if (models.length === 0) out("No models yet. Create one with `formscript create`.");
   for (const model of models) {
-    const kernel = model.language === "build123d" ? "build123d" : "openscad";
+    const kernel = ["build123d", "jscad"].includes(model.language) ? model.language : "openscad";
     out(
       `${model.id}  v${model.version}  ${model.visibility.padEnd(8)}  ${kernel.padEnd(9)}  ${model.title}`,
     );
@@ -297,7 +302,7 @@ async function pull(ref: string | undefined, dirArg: string | undefined, force: 
     throw new CliError(`${dir} is linked to another model (${link.title}).`);
   }
   if (link && !force) {
-    const changes = Object.keys(localChanges(link, await readLocal(dir)));
+    const changes = Object.keys(localChanges(link, await readLocal(dir, link.entryFile)));
     if (changes.length > 0) {
       throw new CliError(
         `Local changes in ${changes.join(", ")} would be overwritten. Push them, or pull with --force.`,
@@ -324,7 +329,7 @@ async function push(dirArg: string | undefined, message: string | undefined) {
   const link = await readLink(dir);
   if (link.readOnly)
     throw new CliError("This model is read-only. Run `formscript fork` to copy it.");
-  const local = await readLocal(dir);
+  const local = await readLocal(dir, link.entryFile);
   const changes = localChanges(link, local);
   if (Object.keys(changes).length === 0) {
     out(`Nothing to push; ${link.title} is at v${link.version}.`);
@@ -402,17 +407,29 @@ async function create(
   if (existsSync(join(dir, LINK_FILE))) throw new CliError(`${dir} is already linked to a model.`);
   const files = await readLocal(dir);
   const paths = Object.keys(files);
-  if (paths.length === 0) throw new CliError(`No .scad or .py files in ${dir}.`);
-  // A folder of Python files is a build123d model; anything with .scad files is OpenSCAD.
-  const language = paths.some((path) => path.endsWith(".scad")) ? "openscad" : "build123d";
-  const defaultEntry = language === "openscad" ? "main.scad" : "main.py";
-  const sources = paths.filter((path) => path.endsWith(language === "openscad" ? ".scad" : ".py"));
+  if (paths.length === 0) throw new CliError(`No .scad, .py or .js files in ${dir}.`);
+  // Anything with .scad files is OpenSCAD; otherwise Python files make a build123d model and
+  // JavaScript files a JSCAD model.
+  const language = paths.some((path) => path.endsWith(".scad"))
+    ? "openscad"
+    : paths.some((path) => path.endsWith(".py"))
+      ? "build123d"
+      : "jscad";
+  const extension = { openscad: ".scad", build123d: ".py", jscad: ".js" }[language];
+  const defaultEntry = `main${extension}`;
+  const sources = paths.filter((path) => path.endsWith(extension));
   const entryFile = entry ?? (defaultEntry in files ? defaultEntry : (sources[0] ?? defaultEntry));
   const result = await api<{ id: string; version: number; compile: Compile | null }>(
     config,
     "POST",
     "models",
-    { title, language, files, entry: entryFile },
+    {
+      title,
+      language,
+      // Only the model's own language: a stray script beside .scad files is not part of it.
+      files: Object.fromEntries(sources.map((path) => [path, files[path]])),
+      entry: entryFile,
+    },
   );
   await writeLink(dir, {
     modelId: result.id,
@@ -460,7 +477,7 @@ async function watchFolder(dirArg: string | undefined, message: string | undefin
   const pushNow = () =>
     serially(async () => {
       if (link.readOnly) return;
-      const local = await readLocal(dir);
+      const local = await readLocal(dir, link.entryFile);
       if (Object.keys(localChanges(link, local)).length === 0) return;
       await push(dir, message);
       link = await readLink(dir);
@@ -476,7 +493,7 @@ async function watchFolder(dirArg: string | undefined, message: string | undefin
     serially(async () => {
       const remote = await api<RemoteModel>(config, "GET", `models/${link.modelId}`);
       if (remote.version <= link.version) return;
-      const changes = localChanges(link, await readLocal(dir));
+      const changes = localChanges(link, await readLocal(dir, link.entryFile));
       if (Object.keys(changes).length > 0) {
         err(
           `v${remote.version} was saved elsewhere, but you have local edits. Push or pull --force.`,
@@ -509,7 +526,7 @@ Usage:
   formscript watch [folder]                        Push on save, pull versions made elsewhere
   formscript render [model|folder] [--views iso,front,top,right] [--size 768] [--out dir]
   formscript export [model|folder] [-o model.stl] [--step]   Download the STL, or STEP for build123d
-  formscript create <title> [folder] [--entry main.scad]   Make a model from local .scad or .py files
+  formscript create <title> [folder] [--entry main.scad]   Make a model from local .scad, .py or .js files
   formscript fork <model|share link> [folder]      Copy a model into your account and pull it
 
 Environment: FORMSCRIPT_API_KEY and FORMSCRIPT_URL override the saved login.`;

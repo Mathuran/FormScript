@@ -86,7 +86,7 @@ SQL statement, then settles to the real cost, so parallel requests cannot pass t
 
 Agents have no browser, so models also compile on the server. Each user gets one `CadKernel`
 Durable Object ([cad-kernel.ts](src/server/kernel/cad-kernel.ts)) that owns a Cloudflare Container
-running native OpenSCAD and build123d ([Dockerfile](containers/kernel/Dockerfile)). A compile takes
+running native OpenSCAD, build123d and JSCAD ([Dockerfile](containers/kernel/Dockerfile)). A compile takes
 a set of source files and an entry file, and returns a binary STL, geometry stats (bounding box, volume,
 triangle count, manifold check), errors and warnings with file and line numbers, and optional PNG
 views. The contract lives in [kernel.ts](src/lib/kernel.ts), so other modeling languages can be added
@@ -274,6 +274,46 @@ Building the image behind a proxy that intercepts TLS needs its CA for pip, pass
 that is not kept in the image:
 `docker build --secret id=pip-ca,src=/path/to/ca.pem containers/kernel`.
 
+### Third kernel: JSCAD
+
+A model can also be [JSCAD](https://openjscad.xyz) (JavaScript, `.js`), set when it is created. JSCAD
+is a CSG library like OpenSCAD's, written in plain JavaScript, so a JSCAD model compiles in the
+browser as instantly as an OpenSCAD one, and on the server for agents and saved-version checks.
+Both sides use the same pinned `@jscad/modeling` (2.13.0). A model is a CommonJS module whose `main`
+returns a solid or an array of solids:
+
+```js
+const { primitives } = require("@jscad/modeling");
+
+const width = 40; // [10:1:100]
+
+const main = () => primitives.roundedCuboid({ size: [width, 30, 10], roundRadius: 2 });
+
+module.exports = { main };
+```
+
+Sliders come from top-level `const`, `let` or `var` assignments with a range comment, as in the other
+kernels. A JSCAD `getParameterDefinitions` is honoured too: `main` receives its initial values.
+`console.log` output comes back as echoes.
+
+- **Browser**: [jscad.worker.ts](src/workers/jscad.worker.ts) runs the model through
+  [jscad.ts](src/lib/jscad.ts) and meshes it to STL, under the same watchdog and newest-request-only
+  queue as the OpenSCAD worker. Since a shared model's code is someone else's, the worker removes
+  `fetch`, `XMLHttpRequest`, WebSockets, storage and nested workers before running it, and
+  [public/\_headers](public/_headers) serves it with `default-src 'none'; script-src 'unsafe-eval'`,
+  which also blocks `import()`. The preview runs the entry file only; requiring the model's other
+  files works on the server.
+- **Server**: [run_jscad.cjs](containers/kernel/run_jscad.cjs) runs in the kernel container under
+  Node's permission model, reading only the library and its own job folder, writing only there, and
+  without child processes. Models may require `@jscad/modeling` and their own files, nothing else.
+  It writes the same `result.json` as the build123d runner.
+
+JSCAD's booleans can leave tiny gaps where curved faces meet, so the server's manifold check may
+report a curved JSCAD model as not watertight; slicers repair these. STL export works as for
+OpenSCAD; there is no STEP. The Studio's AI prompt still writes OpenSCAD, so JSCAD models, like
+build123d ones, are edited by agents or the CLI, which picks JSCAD for a folder of `.js` files with
+no `.scad` or `.py` files. The dashboard has a "New JSCAD model" starter.
+
 ### On phones
 
 The site fits a phone: the signed-in header folds Settings, high contrast and sign out into a Menu,
@@ -382,7 +422,7 @@ Create the local database:
 pnpm db:migrate:local
 ```
 
-Local development builds and runs the kernel container (OpenSCAD and build123d), so Docker must be running. If you
+Local development builds and runs the kernel container (OpenSCAD, build123d and JSCAD), so Docker must be running. If you
 do not need server compiles, set `"dev": { "enable_containers": false }` in `wrangler.jsonc`; saving
 then reports the server check as skipped.
 

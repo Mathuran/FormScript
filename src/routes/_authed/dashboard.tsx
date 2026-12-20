@@ -45,6 +45,14 @@ function Dashboard() {
               >
                 New build123d model
               </Link>
+              <Link
+                to="/studio/new"
+                search={{ language: "jscad" }}
+                className={headerButtonClass}
+                title="A JavaScript model that compiles in your browser"
+              >
+                New JSCAD model
+              </Link>
               <Link to="/studio/new" className="btn btn-primary">
                 New model
               </Link>
