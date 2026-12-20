@@ -33,7 +33,7 @@ rest one area per PR.
    `ModelResult<T>` (`src/server/models.ts`), `GenerateScadResult` (`src/server/ai-cad.ts`),
    `PreviewResult` (`src/server/preview.ts`) and `KernelResult` (`src/lib/kernel.ts`).
    Consolidate on one generic in `src/lib/` where the shapes agree.
-2. **One `isRecord` guard.** `src/server/ai-cad.ts` has a private `isRecord`, and at least six
+2. **One `isRecord` guard.** `src/server/ai-cad.ts` and `src/lib/jscad.ts` each have a private `isRecord`, and at least six
    validators repeat `typeof input !== "object" || input === null`. Export one from `src/lib/`.
 3. **A `requireUserId()` helper.** `getSession()` then `?.user.id ?? null` then either a redirect
    (reads) or a `SIGNED_OUT` result (mutations) is repeated across `src/server/*.ts`. A helper
