@@ -1,18 +1,25 @@
 import { useState } from "react";
-import { VISIBILITIES, VISIBILITY_LABELS } from "../lib/sharing";
-import { setModelVisibility } from "../server/models";
+import { LICENSES, LICENSE_INFO, VISIBILITIES, VISIBILITY_LABELS, isLicense } from "../lib/sharing";
+import { setModelLicense, setModelVisibility } from "../server/models";
 import { useErrorToast } from "./toast";
-import type { Visibility } from "../lib/sharing";
+import type { License, Visibility } from "../lib/sharing";
 
 interface ShareSettingsProps {
   modelId: string;
   visibility: Visibility;
+  license: License;
   shareUrl: string | null;
 }
 
 /** Who can see the model, and its share link once it has one. */
-export function ShareSettings({ modelId, ...initial }: ShareSettingsProps) {
+export function ShareSettings({
+  modelId,
+  license: initialLicense,
+  ...initial
+}: ShareSettingsProps) {
   const [current, setCurrent] = useState(initial);
+  const [license, setLicense] = useState(initialLicense);
+  const [savingLicense, setSavingLicense] = useState(false);
   const [pending, setPending] = useState<Visibility | null>(null);
   const [copied, setCopied] = useState(false);
   const showError = useErrorToast();
@@ -28,6 +35,25 @@ export function ShareSettings({ modelId, ...initial }: ShareSettingsProps) {
       showError("Could not change who can see this model. Please try again.");
     } finally {
       setPending(null);
+    }
+  }
+
+  async function chooseLicense(next: License) {
+    if (next === license) return;
+    const previous = license;
+    setLicense(next);
+    setSavingLicense(true);
+    try {
+      const result = await setModelLicense({ data: { modelId, license: next } });
+      if (!result.ok) {
+        setLicense(previous);
+        showError(result.error);
+      }
+    } catch {
+      setLicense(previous);
+      showError("Could not change the license. Please try again.");
+    } finally {
+      setSavingLicense(false);
     }
   }
 
@@ -76,6 +102,33 @@ export function ShareSettings({ modelId, ...initial }: ShareSettingsProps) {
           </button>
         </div>
       )}
+      <div className="space-y-1">
+        <label htmlFor={`license-${modelId}`} className="text-sm font-medium">
+          License
+        </label>
+        <select
+          id={`license-${modelId}`}
+          className="field w-full text-sm"
+          value={license}
+          disabled={savingLicense}
+          onChange={(event) => {
+            const next = event.currentTarget.value;
+            if (isLicense(next)) void chooseLicense(next);
+          }}
+        >
+          {LICENSES.map((option) => (
+            <option key={option} value={option}>
+              {LICENSE_INFO[option].name}
+            </option>
+          ))}
+        </select>
+        <p className="text-muted text-xs">
+          {LICENSE_INFO[license].description}{" "}
+          <a href={LICENSE_INFO[license].url} target="_blank" rel="noreferrer" className="link">
+            Read the license
+          </a>
+        </p>
+      </div>
       <p className="text-muted text-xs">
         Viewers see the newest saved version and can fork it. They never see your prompts.
       </p>

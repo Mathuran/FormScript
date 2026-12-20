@@ -4,6 +4,7 @@ import { cadModels, modelFiles, modelVersions } from "../../db/schema";
 import { checkFiles } from "../../lib/kernel";
 import { getVersion, readFiles } from "./versions";
 import type { KernelLanguage } from "../../lib/kernel";
+import type { License } from "../../lib/sharing";
 import type { Actor, CompileOptions, WriteRequest, WriteResult } from "./model-workspace";
 
 export type { Actor, CompileOptions, WriteRequest, WriteResult };
@@ -21,6 +22,8 @@ export interface NewModel {
   promptHistoryJson?: string;
   /** The model this one copies. */
   forkedFromId?: string;
+  /** Defaults to CC0. A fork keeps its original's license. */
+  license?: License;
   /** Recorded on version 1. */
   message: string;
 }
@@ -60,6 +63,7 @@ export async function createModel(
       language,
       headVersion: 1,
       forkedFromId: model.forkedFromId ?? null,
+      ...(model.license ? { license: model.license } : {}),
     }),
     db.insert(modelFiles).values(fileRows),
     db.insert(modelVersions).values({

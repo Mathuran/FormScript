@@ -6,9 +6,16 @@ import { drizzle } from "drizzle-orm/d1";
 import { cadModels } from "../db/schema";
 import { LANGUAGE_INFO, MAX_FILE_LENGTH, isKernelLanguage } from "../lib/kernel";
 import { getSession } from "../lib/session";
-import { isVisibility } from "../lib/sharing";
+import { LICENSES, isLicense, isVisibility } from "../lib/sharing";
 import { storeExport } from "./exports";
-import { forkReadable, forkedFrom, setVisibility, shareUrl, thumbnailKey } from "./sharing";
+import {
+  forkReadable,
+  forkedFrom,
+  setLicense,
+  setVisibility,
+  shareUrl,
+  thumbnailKey,
+} from "./sharing";
 import { createModel, revert, workspace } from "./workspace";
 import { getHead, listVersions } from "./workspace/versions";
 import type { Actor } from "./workspace";
@@ -120,8 +127,17 @@ export const getModel = createServerFn({ method: "GET" })
     const model = await findOwned(modelId, userId);
     if (!model) return null;
     const head = await getHead(env.DB, modelId);
-    const { id, title, scadCode, promptHistoryJson, entryFile, visibility, shareSlug, language } =
-      model;
+    const {
+      id,
+      title,
+      scadCode,
+      promptHistoryJson,
+      entryFile,
+      visibility,
+      license,
+      shareSlug,
+      language,
+    } = model;
     return {
       id,
       title,
@@ -129,6 +145,7 @@ export const getModel = createServerFn({ method: "GET" })
       language,
       entryFile,
       visibility,
+      license,
       shareUrl: shareSlug && visibility !== "private" ? shareUrl(shareSlug) : null,
       forkedFrom: await forkedFrom(model, userId),
       promptHistory: parsePromptHistory(promptHistoryJson),
@@ -207,6 +224,24 @@ export const setModelVisibility = createServerFn({ method: "POST" })
     const userId = await getUserId();
     if (!userId) return SIGNED_OUT;
     return setVisibility(modelId, userId, visibility);
+  });
+
+function validateLicense(input: unknown) {
+  if (typeof input !== "object" || input === null) throw new Error("Expected a license.");
+  const { modelId, license } = input as Record<string, unknown>;
+  if (typeof modelId !== "string" || !isLicense(license)) {
+    throw new Error(`Expected a model id and one of ${LICENSES.join(", ")}.`);
+  }
+  return { modelId, license };
+}
+
+/** Sets the open license people get when the user shares one of their models. */
+export const setModelLicense = createServerFn({ method: "POST" })
+  .validator(validateLicense)
+  .handler(async ({ data: { modelId, license } }) => {
+    const userId = await getUserId();
+    if (!userId) return SIGNED_OUT;
+    return setLicense(modelId, userId, license);
   });
 
 export const deleteModel = createServerFn({ method: "POST" })

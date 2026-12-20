@@ -231,6 +231,7 @@ const routes: Array<{ method: string; pattern: RegExp; run: Route }> = [
         language: model.language,
         readOnly: !isOwner,
         visibility: isOwner ? model.visibility : undefined,
+        license: model.license,
         version: head?.summary.number ?? model.headVersion,
         entryFile: model.entryFile,
         parameters: parseParameters(files[model.entryFile] ?? "", model.language),
