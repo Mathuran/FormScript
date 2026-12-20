@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: How the board works
+    url: https://github.com/Mathuran/FormScript/blob/beta/docs/project-management.md
+    about: Ideas become features, features become tasks, tasks get built and tested.
