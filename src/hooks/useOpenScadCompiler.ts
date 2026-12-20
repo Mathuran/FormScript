@@ -1,9 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CompileRequest, WorkerMessage } from "../workers/openscad.worker";
 
+/** The kernels with a browser build. Each runs in its own worker with the same messages. */
+export type BrowserKernel = "openscad" | "jscad";
+
+const KERNEL_NAME: Record<BrowserKernel, string> = { openscad: "OpenSCAD", jscad: "JSCAD" };
+
+/** Vite finds a worker only from `new Worker(new URL("literal", import.meta.url))`. */
+function createWorker(kernel: BrowserKernel) {
+  return kernel === "jscad"
+    ? new Worker(new URL("../workers/jscad.worker.ts", import.meta.url), { type: "module" })
+    : new Worker(new URL("../workers/openscad.worker.ts", import.meta.url), { type: "module" });
+}
+
 /** How long one compile may run before its worker is killed. */
 const COMPILE_TIMEOUT_MS = 15_000;
-/** Separate, longer limit for fetching the 10 MB WASM binary, so slow connections can finish. */
+/** Separate, longer limit for fetching the kernel (10 MB for OpenSCAD), so slow connections can finish. */
 const LOAD_TIMEOUT_MS = 60_000;
 
 interface CompilerState {
@@ -45,7 +57,8 @@ const initialState: CompilerState = {
  * Owns the worker. One compile runs at a time, and only the newest request made meanwhile is
  * kept. The watchdog has to live here: WASM blocks the worker's thread, including its timers.
  */
-function createCompiler(update: (change: Partial<CompilerState>) => void) {
+function createCompiler(kernel: BrowserKernel, update: (change: Partial<CompilerState>) => void) {
+  const name = KERNEL_NAME[kernel];
   let worker: Worker | null = null;
   let running: Job | null = null;
   let queued: Job | null = null;
@@ -59,15 +72,13 @@ function createCompiler(update: (change: Partial<CompilerState>) => void) {
   }
 
   function startWorker() {
-    const next = new Worker(new URL("../workers/openscad.worker.ts", import.meta.url), {
-      type: "module",
-    });
+    const next = createWorker(kernel);
     next.addEventListener("message", (event: MessageEvent<WorkerMessage>) => {
       handleMessage(event.data);
     });
     next.addEventListener("error", (event) => {
       event.preventDefault();
-      restart(`The OpenSCAD worker failed: ${event.message || "it could not be loaded."}`);
+      restart(`The ${name} worker failed: ${event.message || "it could not be loaded."}`);
     });
     return next;
   }
@@ -80,7 +91,7 @@ function createCompiler(update: (change: Partial<CompilerState>) => void) {
   function run(job: Job) {
     running = job;
     worker ??= startWorker();
-    armWatchdog(LOAD_TIMEOUT_MS, "OpenSCAD took too long to load. Check your connection.");
+    armWatchdog(LOAD_TIMEOUT_MS, `${name} took too long to load. Check your connection.`);
     const { id, scadCode } = job;
     worker.postMessage({ id, scadCode } satisfies CompileRequest);
   }
@@ -153,10 +164,12 @@ function createCompiler(update: (change: Partial<CompilerState>) => void) {
 }
 
 /**
- * Compile OpenSCAD source to STL in a background worker. The returned state follows the latest
- * request only, while each `compile` call resolves with its own outcome and never rejects.
+ * Compile OpenSCAD or JSCAD source to STL in a background worker. The returned state follows the
+ * latest request only, while each `compile` call resolves with its own outcome and never rejects.
+ * The kernel is fixed for the life of the component.
  */
-export function useOpenScadCompiler() {
+export function useOpenScadCompiler(kernel: BrowserKernel = "openscad") {
+  const kernelRef = useRef(kernel);
   const [state, setState] = useState(initialState);
   const compilerRef = useRef<ReturnType<typeof createCompiler> | null>(null);
   const unmountedRef = useRef(false);
@@ -173,7 +186,7 @@ export function useOpenScadCompiler() {
   const compile = useCallback(async (scadCode: string): Promise<CompileOutcome> => {
     // A late call, such as from a debounce, must not start a worker nobody will stop.
     if (unmountedRef.current) return { status: "superseded" };
-    compilerRef.current ??= createCompiler((change) => {
+    compilerRef.current ??= createCompiler(kernelRef.current, (change) => {
       setState((previous) => ({ ...previous, ...change }));
     });
     return compilerRef.current.compile(scadCode);

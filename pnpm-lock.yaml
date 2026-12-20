@@ -209,6 +209,9 @@ importers:
       '@fontsource/ibm-plex-sans':
         specifier: ^5.3.1
         version: 5.3.1
+      '@jscad/modeling':
+        specifier: 2.13.0
+        version: 2.13.0
       '@modelcontextprotocol/client':
         specifier: 2.5.0
         version: 2.5.0
@@ -1254,6 +1257,9 @@ packages:
 
   '@jridgewell/trace-mapping@0.3.9':
     resolution: {integrity: sha512-3Belt6tdc8bPgAtbcmdtNJlirVoTmEb5e2gC94PnkwEW9jI6CAHUeoG85tjWP5WquqfavoMtMwiG4P926ZKKuQ==}
+
+  '@jscad/modeling@2.13.0':
+    resolution: {integrity: sha512-Thv/JJZZOMzQ9rfhP+75PbgrNbBTZduRL+ClaGfGFts9+JdIXcUueqRL3NtZZ/v/hyZCUBkPSRxHIi4icz04tQ==}
 
   '@modelcontextprotocol/client@2.5.0':
     resolution: {integrity: sha512-timRBD/kfCcYsLoo8IVonaNJmMx5HHBe74gpdCqShZwykkW9XyhUXbvO6M6Fq1KYrs3bOnJ8VKw36hji8lSscQ==}
@@ -3956,6 +3962,8 @@ snapshots:
     dependencies:
       '@jridgewell/resolve-uri': 3.1.3
       '@jridgewell/sourcemap-codec': 1.6.0
+
+  '@jscad/modeling@2.13.0': {}
 
   '@modelcontextprotocol/client@2.5.0':
     dependencies:

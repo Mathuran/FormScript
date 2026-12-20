@@ -4,7 +4,7 @@ import { useAiCad } from "../hooks/useAiCad";
 import { useModelLive } from "../hooks/useModelLive";
 import { useOpenScadCompiler } from "../hooks/useOpenScadCompiler";
 import { useServerCompiler } from "../hooks/useServerCompiler";
-import { LANGUAGE_INFO } from "../lib/kernel";
+import { LANGUAGE_INFO, compilesInBrowser } from "../lib/kernel";
 import { parseParameters, updateParameter } from "../lib/parameters";
 import { MAX_SELECTIONS } from "../lib/selection";
 import {
@@ -41,7 +41,7 @@ export interface WorkbenchModel {
   id?: string;
   title: string;
   scadCode: string;
-  /** OpenSCAD compiles in the browser; other kernels, such as build123d, on the server. */
+  /** OpenSCAD and JSCAD compile in the browser; build123d on the server. */
   language?: KernelLanguage;
   promptHistory: Array<string>;
   /** The newest version, with its server check. Absent for a model not saved yet. */
@@ -76,10 +76,11 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
   const [promptHistory, setPromptHistory] = useState(model.promptHistory);
   const [saved, setSaved] = useState(model);
   const language = model.language ?? "openscad";
+  const inBrowser = compilesInBrowser(language);
   // The AI prompt writes OpenSCAD, so other kernels are edited by agents or the CLI.
-  const inBrowser = language === "openscad";
+  const hasPrompt = language === "openscad";
   const parameters = useMemo(() => parseParameters(code, language), [code, language]);
-  const browserCompiler = useOpenScadCompiler();
+  const browserCompiler = useOpenScadCompiler(language === "jscad" ? "jscad" : "openscad");
   const serverCompiler = useServerCompiler(id);
   const { compile, isCompiling, stlBuffer, compileMs, failure } = inBrowser
     ? browserCompiler
@@ -393,7 +394,7 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
         </div>
       )}
 
-      {inBrowser ? (
+      {hasPrompt ? (
         <PromptBar
           status={status}
           isBusy={isBusy}
@@ -407,10 +408,13 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
       ) : (
         <div className="studio-notice flex flex-wrap items-center gap-3 px-4 py-2">
           <p className="text-sm">
-            A {LANGUAGE_INFO[language].name} model. It compiles on the server, so slider changes
-            take a few seconds. Edit its code from an agent over MCP or with the formscript CLI.
+            A {LANGUAGE_INFO[language].name} model.{" "}
+            {inBrowser
+              ? "It compiles in your browser, and the server checks each saved version."
+              : "It compiles on the server, so slider changes take a few seconds."}{" "}
+            Edit its code from an agent over MCP or with the formscript CLI.
           </p>
-          {id !== undefined && (
+          {id !== undefined && language === "build123d" && (
             <button
               type="button"
               className="btn"
@@ -431,7 +435,7 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
             stlBuffer={stlBuffer}
             compileMs={compileMs}
             isCompiling={isCompiling}
-            {...(inBrowser && {
+            {...(hasPrompt && {
               selecting: {
                 selections,
                 onSelect: addSelection,

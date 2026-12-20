@@ -15,6 +15,9 @@ export default [
       "src/server/mcp/viewer.gen.ts",
       ".viewer-build/**",
       "cli/dist/**",
+      // Plain Node, run inside the kernel container and outside the TypeScript project, like
+      // run_build123d.py beside it.
+      "containers/**",
     ],
   },
   ...tanstackConfig,

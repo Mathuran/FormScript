@@ -30,3 +30,31 @@ with BuildPart() as box:
 
 show(box)
 `;
+
+/** The same box in JSCAD, which compiles in the browser like OpenSCAD and rounds its corners. */
+export const JSCAD_STARTER_CODE = `// Open box with rounded corners, in JSCAD. Units are millimetres.
+const { primitives, booleans, transforms } = require("@jscad/modeling");
+
+const width = 60; // [20:150]
+const depth = 40; // [20:150]
+const height = 25; // [10:100]
+const wall = 2; // [0.8:0.2:6]
+const radius = 4; // [0.5:0.5:10]
+
+const roundedBlock = (w, d, h, r) =>
+  transforms.translateZ(
+    h / 2,
+    primitives.roundedCuboid({ size: [w, d, h], roundRadius: Math.min(r, w / 2, d / 2, h / 2) - 0.01, segments: 32 }),
+  );
+
+const main = () => {
+  const outer = roundedBlock(width, depth, height, radius);
+  const inner = transforms.translateZ(
+    wall,
+    roundedBlock(width - 2 * wall, depth - 2 * wall, height * 2, Math.max(radius - wall, 0.5)),
+  );
+  return booleans.subtract(outer, inner);
+};
+
+module.exports = { main };
+`;

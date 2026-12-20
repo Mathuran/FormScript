@@ -31,7 +31,8 @@ function diagnostic(value: unknown): Diagnostic | null {
 }
 
 /**
- * Reads result.json from containers/kernel/run_build123d.py. The model's own code runs in the
+ * Reads result.json from containers/kernel/run_build123d.py, or from run_jscad.cjs, which writes
+ * the same format. The model's own code runs in the
  * same process, so nothing in it is trusted: every field is checked, and null means unreadable.
  */
 export function readPythonResult(json: string): PythonResult | null {
