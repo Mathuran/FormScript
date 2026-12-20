@@ -1,6 +1,6 @@
 ---
 name: code-quality-sweep
-description: Scheduled code quality pass for FormScript. Learns the frameworks and dependency versions in use, then opens one focused PR into beta that brings code in line with best practice and docs/conventions.md (shared utils and types, consistent patterns, stricter TypeScript, lint and format rules). Use when a scheduled run or a person asks for a code quality sweep.
+description: Scheduled code quality pass for FormScript. Learns the frameworks and dependency versions in use, then opens one focused PR into beta that brings code in line with best practice and the initiatives in docs/conventions.md (shared utils and types, consistent patterns, stricter TypeScript, lint and format rules). Use when a scheduled run or a person asks for a code quality sweep.
 ---
 
 # Code quality sweep
@@ -11,11 +11,25 @@ app does.
 
 Read `CLAUDE.md` and `docs/conventions.md` first. They win over anything in this file.
 
+## Writing `docs/conventions.md`
+
+That file lists initiatives, not house style. Write down only what a reader could not learn from
+`package.json`, the code, or the lint and compiler config:
+
+- patterns the codebase should adopt but has only partly adopted,
+- mistakes that keep recurring and no rule catches yet,
+- rules not on yet, with their violation counts,
+- a framework gotcha that bit this codebase and that the types or lint rules do not flag.
+
+Do not describe the stack, or patterns the code already follows consistently. Delete an entry in
+the same PR that finishes it or turns on the rule that enforces it. Keep each entry to a few lines
+with file paths and counts.
+
 ## Hard limits
 
 - Open PRs into `beta` only. Never push to, branch from, or target `main`.
 - No behaviour changes. Refactors must be provably equivalent; if you are not sure, put the idea
-  in the backlog instead of the diff.
+  in `docs/conventions.md` instead of the diff.
 - Never add `any`, `@ts-ignore`, `@ts-expect-error`, `eslint-disable`, or a non-null `!` to get
   green. Never loosen a rule, a `tsconfig` option, or a Prettier setting.
 - No new dependencies and no major version bumps. Minor and patch bumps only when a release note
@@ -24,9 +38,9 @@ Read `CLAUDE.md` and `docs/conventions.md` first. They win over anything in this
   `src/server/mcp/viewer.gen.ts`, `worker-configuration.d.ts`, `drizzle/**`, `public/openscad/**`.
 - Do not change auth, session, sharing-permission or billing logic beyond pure type tightening.
 - Size cap: one theme per PR, at most about 15 files and 400 changed lines (rule-driven mechanical
-  fixes may go to 40 files). Split anything larger and leave the rest in the backlog.
-- If a quality PR from an earlier run is still open, do not open a second one. Report what you
-  would do next in that PR's backlog instead, and stop.
+  fixes may go to 40 files). Split anything larger and leave the rest in `docs/conventions.md`.
+- If a quality PR from an earlier run is still open, do not open a second one. Say what you
+  would do next in your final message, and stop.
 
 ## 1. Set up
 
@@ -44,16 +58,15 @@ Read `CLAUDE.md` and `docs/conventions.md` first. They win over anything in this
    `node_modules/<pkg>/package.json` for the core stack: TanStack Start and Router, React, Vite and
    `@cloudflare/vite-plugin`, Wrangler and Workers types, Drizzle, Better Auth, the MCP SDK and
    ext-apps, zod, three, TypeScript and typescript-eslint.
-2. Pick two or three of those per run (rotate; the Framework notes in `docs/conventions.md` show
-   what was covered last). For each, read the official docs and release notes for the installed
+2. Pick two or three of those per run, rotating so every part of the stack is covered over a few
+   weeks (name the ones you covered in the PR body). For each, read the official docs and release notes for the installed
    version and the latest one: deprecations, renamed APIs, recommended patterns, and lint rules or
    compiler options the project recommends. Use web search; prefer official docs, changelogs and
    the project's GitHub over blog posts.
 3. Grep the codebase for what you learned: deprecated calls, outdated idioms, patterns the docs
    now advise against. Type definitions marked `@deprecated` are caught by the
    `@typescript-eslint/no-deprecated` rule; look for the ones the types do not mark.
-4. Record durable findings as dated, version-tagged bullets under "Framework notes" in
-   `docs/conventions.md`. Delete notes that no longer apply.
+4. Fix what you find, or add it to `docs/conventions.md` only if it meets the bar above.
 
 ## 3. Measure
 
@@ -65,9 +78,9 @@ Read `CLAUDE.md` and `docs/conventions.md` first. They win over anything in this
 2. Look for inconsistency: duplicated helpers and types (`grep` for repeated guards, `Result`-like
    unions, session lookups, date and id formatting), one-off patterns that differ from
    `docs/conventions.md`, casts on untrusted data, and dead exports.
-3. Update the "Backlog" in `docs/conventions.md` with what you found, with file paths and counts,
-   ordered by payoff.
-4. Work is tracked in GitHub Issues. For each sizeable backlog item you will not fix this run,
+3. Update `docs/conventions.md` with what you found that meets the bar above, ordered by payoff,
+   and refresh the violation counts.
+4. Work is tracked in GitHub Issues. For each sizeable initiative you will not fix this run,
    search open issues first (`gh api -X GET search/issues -f q='repo:{owner}/{repo} is:issue is:open <keywords>'`)
    and, if none covers it, file one with the labels `type: task`, `stage: ready` and
    `area: devex` (defined in `.github/labels.json`; skip any label that does not exist yet).
@@ -81,21 +94,21 @@ Take the first that applies:
 2. Deprecated API usage found in step 2.
 3. A type loophole: `as` casts on parsed or external data, missing type guards, `unknown` leaking
    as loosely typed objects.
-4. A backlog consolidation: one shared util or type replacing duplicates (for example a single
+4. An initiative from "Patterns to adopt": one shared util or type replacing duplicates (for example a single
    `Result` type or `isRecord` guard), migrated across every call site that is not off limits.
 5. Turning on a rule or compiler option whose violations you can fix completely within the size
    cap. Fix every violation and enable the rule in the same PR, at `"error"`.
-6. A pattern from `docs/conventions.md` applied consistently in one area of the code.
+6. A "Repeated mistakes" entry fixed everywhere it occurs.
 
 Style-only rules that touch hundreds of lines (for example `curly`) need the owner's say-so:
-list them in the backlog with a count and ask in the PR body, but do not enable them yourself.
+list them under "Rules not on yet" with a count and ask in the PR body, but do not enable them yourself.
 
 If nothing is worth a PR, make no changes, and say so in your final message.
 
 ## 5. Make the change
 
-- Follow `docs/conventions.md`. If the right fix contradicts it, change the convention in the same
-  PR and say why in the PR body.
+- If the right fix contradicts `docs/conventions.md`, change the entry in the same PR and say why
+  in the PR body.
 - Put shared utils in `src/lib/` (runs anywhere) or `src/server/` (server only), with a one-line
   doc comment saying what it is for. Migrate every call site you can; do not leave two ways to do
   the same thing.
@@ -107,8 +120,8 @@ If nothing is worth a PR, make no changes, and say so in your final message.
 - Title: `quality: <theme in plain words>`.
 - Body sections: **What changed**, **Why** (link the docs or release notes you relied on),
   **Behaviour** (why this is equivalent), **Verification** (commands and results), **Next up**
-  (the top three backlog items), and any question for the owner.
+  (the top three initiatives), and any question for the owner.
 - If the PR fixes a tracked issue, add `Closes #<n>` to the body.
 - Base `beta`. Request review from the repository owner.
 - Your final message for the run is a three-line summary: the theme, the PR link, and the next
-  backlog item.
+  initiative.
