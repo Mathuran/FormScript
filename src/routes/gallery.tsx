@@ -2,7 +2,7 @@ import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { SiteHeader } from "../components/SiteHeader";
 import { getGallery } from "../server/share";
-import type { FormEvent } from "react";
+import type { SubmitEvent } from "react";
 
 interface GallerySearch {
   q?: string;
@@ -28,7 +28,7 @@ function Gallery() {
   const navigate = useNavigate({ from: "/gallery" });
   const [query, setQuery] = useState(q);
 
-  function search(event: FormEvent<HTMLFormElement>) {
+  function search(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     const trimmed = query.trim();
     void navigate({ search: trimmed ? { q: trimmed } : {} });
