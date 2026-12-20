@@ -3,6 +3,7 @@ import { useState } from "react";
 import { ModelPreview } from "../../components/ModelPreview";
 import { SiteHeader } from "../../components/SiteHeader";
 import { compilesInBrowser } from "../../lib/kernel";
+import { LICENSE_INFO } from "../../lib/sharing";
 import { forkModel } from "../../server/models";
 import { getSharedModel } from "../../server/share";
 
@@ -78,7 +79,16 @@ function SharedModel() {
             <h1 className="text-3xl font-semibold tracking-tight">{model.title}</h1>
             <p className="text-muted">
               By {model.author} · Updated {DATE_FORMAT.format(model.updatedAt)} ·{" "}
-              {model.forks === 1 ? "1 fork" : `${model.forks} forks`}
+              {model.forks === 1 ? "1 fork" : `${model.forks} forks`} ·{" "}
+              <a
+                href={LICENSE_INFO[model.license].url}
+                target="_blank"
+                rel="license noreferrer"
+                className="link"
+                title={LICENSE_INFO[model.license].description}
+              >
+                {LICENSE_INFO[model.license].name}
+              </a>
             </p>
             {model.forkedFrom && (
               <p className="text-muted text-sm">

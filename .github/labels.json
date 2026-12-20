@@ -1,0 +1,72 @@
+[
+  {
+    "name": "stage: idea",
+    "color": "c5def5",
+    "description": "Captured, not yet committed to. Needs shaping before it can be built."
+  },
+  {
+    "name": "stage: ready",
+    "color": "0e8a16",
+    "description": "Scoped with acceptance criteria and a test plan. Anyone can pick it up."
+  },
+  {
+    "name": "stage: in progress",
+    "color": "fbca04",
+    "description": "Someone (or an agent) is building it on a branch off beta."
+  },
+  {
+    "name": "stage: testing",
+    "color": "d93f0b",
+    "description": "Implemented with a PR open into beta. Needs its test plan run and a review."
+  },
+  {
+    "name": "type: idea",
+    "color": "bfdadc",
+    "description": "A raw idea or question worth keeping."
+  },
+  {
+    "name": "type: feature",
+    "color": "1d76db",
+    "description": "A user-facing capability, broken into tasks."
+  },
+  {
+    "name": "type: task",
+    "color": "5319e7",
+    "description": "One shippable unit of work with its own test steps."
+  },
+  {
+    "name": "blocked",
+    "color": "b60205",
+    "description": "Waiting on something outside this issue. Say what in a comment."
+  },
+  {
+    "name": "paused",
+    "color": "ededed",
+    "description": "Deliberately on hold. Say what would restart it."
+  },
+  {
+    "name": "area: kernels",
+    "color": "f9d0c4",
+    "description": "OpenSCAD, build123d, JSCAD and other modeling kernels."
+  },
+  {
+    "name": "area: agents",
+    "color": "f9d0c4",
+    "description": "MCP server, HTTP API, CLI and agent tooling."
+  },
+  {
+    "name": "area: studio",
+    "color": "f9d0c4",
+    "description": "The web Studio, viewer and workspace UI."
+  },
+  {
+    "name": "area: platform",
+    "color": "f9d0c4",
+    "description": "Auth, D1, containers, deploys, sharing and the gallery."
+  },
+  {
+    "name": "area: devex",
+    "color": "f9d0c4",
+    "description": "Tooling, CI, code quality and repo process."
+  }
+]

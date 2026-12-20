@@ -40,6 +40,11 @@ COPY --from=build123d /usr/local/lib/libpython3.13.so.1.0 /usr/local/lib/
 COPY --from=build123d /usr/local/lib/python3.13 /usr/local/lib/python3.13
 COPY --from=build123d /opt/build123d /opt/build123d
 COPY run_build123d.py /opt/formscript/run_build123d.py
+
+# OpenSCAD libraries, such as BOSL2 for `include <BOSL2/std.scad>`, in OpenSCAD's built-in
+# library folder, so no environment variable is needed. They are the same vendored copies the
+# browser compiler loads; pnpm vendor:bosl2 updates them.
+COPY libraries/ /usr/local/share/openscad/libraries/
 # OpenCascade needs libGL, which this image has for OpenSCAD and the slim Python image lacks,
 # so the import is checked here.
 RUN ldconfig && /opt/build123d/bin/python -c "import build123d"

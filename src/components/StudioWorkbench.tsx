@@ -15,6 +15,7 @@ import {
   restoreVersion,
   saveModel,
 } from "../server/models";
+import { DEFAULT_LICENSE } from "../lib/sharing";
 import { AppHeader, headerButtonClass } from "./AppHeader";
 import { DiscardDialog } from "./DiscardDialog";
 import { VersionHistory } from "./VersionHistory";
@@ -26,7 +27,7 @@ import { useErrorToast } from "./toast";
 import { Viewport3D } from "./Viewport3D";
 import type { KernelLanguage } from "../lib/kernel";
 import type { ModelSelection } from "../lib/selection";
-import type { Visibility } from "../lib/sharing";
+import type { License, Visibility } from "../lib/sharing";
 import type { GeneratedModel } from "../server/ai-cad";
 import type { LiveMessage, ModelCheck, VersionSummary } from "../lib/workspace";
 import type { NewSelection } from "./Viewport3D";
@@ -51,6 +52,7 @@ export interface WorkbenchModel {
   fileCount?: number;
   entryFile?: string;
   visibility?: Visibility;
+  license?: License;
   shareUrl?: string | null;
   /** The model this one was forked from, with its share slug if the user may still open it. */
   forkedFrom?: { title: string; shareSlug: string | null; id: string } | null;
@@ -475,6 +477,7 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
               <ShareSettings
                 modelId={id}
                 visibility={model.visibility ?? "private"}
+                license={model.license ?? DEFAULT_LICENSE}
                 shareUrl={model.shareUrl ?? null}
               />
               {model.forkedFrom && (
