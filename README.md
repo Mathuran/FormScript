@@ -309,6 +309,11 @@ Each model is private (owner and the owner's agents), unlisted (anyone with its 
 `/m/<slug>` that opens a read-only page with the 3D view, sliders that change only the local
 preview, and a Fork button. Viewers never see the owner's prompts.
 
+Every model carries an open license, shown on its shared page. The default is
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/): a public domain dedication, so anyone
+may print, sell or remix a design with no strings attached. Owners can pick CC BY 4.0 or CC BY-SA 4.0
+in the Share panel instead, and a fork keeps its original's license.
+
 Anyone signed in can fork a model they can see. The copy is private, keeps all its files and links
 back to the original, which counts its forks. `/gallery` lists public models with search. A public
 model's thumbnail is the iso view of its newest version, rendered by the same server compile and
@@ -317,6 +322,20 @@ kept in R2 (`thumbnails/<id>.png`, served at `/api/thumbnails/<slug>`).
 Agents get the same rules: `share_model` sets visibility (owner only), `search_gallery` finds
 public models, and `read_file`, `render`, `inspect`, `export` and `fork_model` accept a share link
 for someone else's model. Editing tools work only on the user's own models.
+
+### OpenSCAD libraries
+
+OpenSCAD models can use [BOSL2](https://github.com/BelfrySCAD/BOSL2) (BSD 2-Clause) for proven
+threads, gears, screws and rounded shapes, starting with `include <BOSL2/std.scad>`. One pinned copy
+lives in `containers/kernel/libraries/BOSL2`, and both compilers use it:
+
+- **Browser.** A Vite plugin (`scripts/openscad-libraries-plugin.ts`) serves the folder as
+  `/openscad/libraries/BOSL2.json`. The WASM worker fetches it only when a model includes BOSL2,
+  keeps it in memory, and writes it into OpenSCAD's in-memory filesystem before each compile.
+- **Kernel container.** The Dockerfile copies the folder into OpenSCAD's built-in library path.
+
+The AI system prompt allows BOSL2 and no other library. To move to a newer release, run
+`pnpm vendor:bosl2 <tag>`, such as `v2.0.793`, and rebuild the kernel image.
 
 ### Interface
 
@@ -333,12 +352,6 @@ None of these is built yet.
 Capture the model from several angles with an offscreen Three.js renderer and send the images to a
 vision model with the original prompt. It would check what the compiler cannot, such as a missing
 hole or a lid that does not fit, and feed corrections into the existing repair loop.
-
-### BOSL2 in the worker
-
-Write [BOSL2](https://github.com/BelfrySCAD/BOSL2) into the worker's in-memory filesystem (MEMFS)
-before each compile, so models can use proven threads, gears and rounded shapes. The system prompt
-currently forbids libraries and would need to change with it.
 
 ## 4. Local setup guide
 

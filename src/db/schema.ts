@@ -137,6 +137,10 @@ export const cadModels = sqliteTable(
     visibility: text("visibility", { enum: ["private", "unlisted", "public"] })
       .notNull()
       .default("private"),
+    /** The open license viewers get when the model is shared. See LICENSES in lib/sharing. */
+    license: text("license", { enum: ["CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0"] })
+      .notNull()
+      .default("CC0-1.0"),
     /** The id in the model's share link, /m/<shareSlug>. Made the first time it is shared. */
     shareSlug: text("shareSlug").unique(),
     /** The model this one was forked from. Kept after the original is deleted. */

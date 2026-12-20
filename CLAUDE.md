@@ -5,6 +5,11 @@
 - **`beta` is the working branch.** Branch from `beta` and open pull requests into `beta`.
 - **Never push or merge to `main`.** `main` holds the submitted take-home and stays frozen unless the owner says otherwise.
 
+## Work Tracking
+
+- **Issues are the backlog.** Ideas, features and tasks live in GitHub Issues with `stage:`, `type:` and `area:` labels. See `docs/project-management.md`.
+- **Link every PR.** Put `Closes #N` in the PR description so the Board workflow moves the issue to testing and closes it when the PR merges into `beta`.
+
 ## Architecture Directives
 
 - **Runtime Stack**: TanStack Start, Vite (`@cloudflare/vite-plugin`), Cloudflare Workers, Cloudflare D1, Drizzle ORM.

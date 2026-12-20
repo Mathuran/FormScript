@@ -5,7 +5,7 @@ import { cadModels, user } from "../../db/schema";
 import { SHARE_SLUG } from "../../lib/sharing";
 import { createModel, workspace } from "../workspace";
 import { readFiles } from "../workspace/versions";
-import type { Visibility } from "../../lib/sharing";
+import type { License, Visibility } from "../../lib/sharing";
 import type { Actor } from "../workspace";
 
 export type ModelRow = typeof cadModels.$inferSelect;
@@ -109,6 +109,23 @@ export async function setVisibility(
     visibility,
     shareUrl: slug && visibility !== "private" ? shareUrl(slug) : null,
   };
+}
+
+/** Sets the license on one of the user's models. */
+export async function setLicense(
+  modelId: string,
+  userId: string,
+  license: License,
+): Promise<{ ok: true; license: License } | { ok: false; error: string }> {
+  const rows = await drizzle(env.DB)
+    .update(cadModels)
+    .set({ license })
+    .where(and(eq(cadModels.id, modelId), eq(cadModels.userId, userId)))
+    .returning({ license: cadModels.license });
+  const row = rows[0];
+  return row
+    ? { ok: true, license: row.license }
+    : { ok: false, error: "That model no longer exists." };
 }
 
 /** How many models were forked from each of these. */
@@ -218,6 +235,7 @@ export async function forkReadable(actor: Actor, ref: string, maxTitleLength: nu
     // Prompts are the owner's own words; a stranger's fork does not get them.
     ...(found.isOwner ? { promptHistoryJson: model.promptHistoryJson } : {}),
     forkedFromId: model.id,
+    license: model.license,
     message: `Forked from "${model.title}"${by} at version ${model.headVersion}`,
   });
 }

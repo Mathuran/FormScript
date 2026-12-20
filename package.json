@@ -23,6 +23,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
+    "vendor:bosl2": "node --experimental-strip-types scripts/vendor-bosl2.ts",
     "db:seed": "node --experimental-strip-types scripts/seed-account.ts"
   },
   "dependencies": {
