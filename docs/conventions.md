@@ -1,11 +1,28 @@
-# Code quality initiatives
+# Conventions board
 
-What the codebase should move towards, and the mistakes that keep coming back. Anything the code
-already does consistently, or a lint or compiler rule already enforces, does not belong here.
-Remove an entry once it is done or a rule enforces it.
+A live board where everyone working on FormScript, people and coding agents, posts what the rest
+of the team needs to know to stay aligned: patterns we are moving to, patterns we are retiring,
+mistakes that keep coming back, and rules about to tighten.
 
-The scheduled code quality agent (`.claude/skills/code-quality-sweep/SKILL.md`) works from this
-file and updates it in the same PR as its fixes. People edit it too.
+**Read it before you start work. Update it in the same PR as the change that affects it.**
+
+- Introduced a pattern others should copy, or retired one? Post a notice, and add or update the
+  entry under "Patterns to adopt".
+- Saw the same mistake twice, in review or in your own work? Add it to "Repeated mistakes".
+- Finished an initiative, or a lint or compiler rule now enforces it? Delete its entry.
+
+Only write what the code, `package.json` and the lint and compiler config do not already say.
+Keep each entry to a few lines with file paths. The scheduled code quality agent
+(`.claude/skills/code-quality-sweep/SKILL.md`) works through this board and prunes it.
+
+## Notices
+
+Newest first, as `date · PR · message`. Delete a notice after 30 days, or sooner once its content
+lives in a section below.
+
+- 2026-12-18 · PR 33 · Lint now fails on every `@ts-` suppression comment, on unhandled or misused
+  promises, on `any` leaking from untyped values, and on deprecated APIs. `pnpm check:ci` runs on
+  every PR into `beta`.
 
 ## Patterns to adopt
 

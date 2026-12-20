@@ -18,4 +18,4 @@
 - **Async & TanStack Safety**: Always handle or return promises (no-floating-promises is enforced). Never fetch data inside useEffect; use TanStack Router loaders or server functions.
 - **Imports**: Use explicit type-only imports (`import type { ... }`). `verbatimModuleSyntax` is enforced.
 - **Verification Rule**: Execute `pnpm check` following every code modification. Resolve all type errors and lint infractions before marking tasks complete.
-- **Quality initiatives**: `docs/conventions.md` lists patterns to adopt and mistakes to avoid that the linters do not catch yet. New code follows it. Lint and compiler rules only ever get stricter.
+- **Conventions board**: `docs/conventions.md` is the team's live board of patterns to adopt, patterns being retired and repeated mistakes. Read it before starting work, follow it in new code, and update it in the same PR when your change introduces, retires or finishes one. Lint and compiler rules only ever get stricter.

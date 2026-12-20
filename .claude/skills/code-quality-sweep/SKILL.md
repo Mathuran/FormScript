@@ -1,6 +1,6 @@
 ---
 name: code-quality-sweep
-description: Scheduled code quality pass for FormScript. Learns the frameworks and dependency versions in use, then opens one focused PR into beta that brings code in line with best practice and the initiatives in docs/conventions.md (shared utils and types, consistent patterns, stricter TypeScript, lint and format rules). Use when a scheduled run or a person asks for a code quality sweep.
+description: Scheduled code quality pass for FormScript. Learns the frameworks and dependency versions in use, then opens one focused PR into beta that brings code in line with best practice and the team's conventions board (docs/conventions.md) (shared utils and types, consistent patterns, stricter TypeScript, lint and format rules). Use when a scheduled run or a person asks for a code quality sweep.
 ---
 
 # Code quality sweep
@@ -11,19 +11,18 @@ app does.
 
 Read `CLAUDE.md` and `docs/conventions.md` first. They win over anything in this file.
 
-## Writing `docs/conventions.md`
+## Keeping `docs/conventions.md` current
 
-That file lists initiatives, not house style. Write down only what a reader could not learn from
-`package.json`, the code, or the lint and compiler config:
+That file is the team's live conventions board: people and other coding agents post to it, and
+you keep it accurate. Its own header says what belongs there; follow it. On every run:
 
-- patterns the codebase should adopt but has only partly adopted,
-- mistakes that keep recurring and no rule catches yet,
-- rules not on yet, with their violation counts,
-- a framework gotcha that bit this codebase and that the types or lint rules do not flag.
-
-Do not describe the stack, or patterns the code already follows consistently. Delete an entry in
-the same PR that finishes it or turns on the rule that enforces it. Keep each entry to a few lines
-with file paths and counts.
+- Check each entry against the code. Delete entries that are done or now enforced by a rule,
+  update file paths and counts that changed, and delete notices older than 30 days.
+- Add what you find that meets the bar: patterns to adopt, repeated mistakes, rules not on yet.
+  Do not describe the stack or patterns the code already follows consistently.
+- When your PR changes what others should do (a new shared util, a rule turned on), post a
+  notice for it.
+- If an entry someone else posted looks wrong, do not delete it: say so in your PR body.
 
 ## Hard limits
 
@@ -66,7 +65,7 @@ with file paths and counts.
 3. Grep the codebase for what you learned: deprecated calls, outdated idioms, patterns the docs
    now advise against. Type definitions marked `@deprecated` are caught by the
    `@typescript-eslint/no-deprecated` rule; look for the ones the types do not mark.
-4. Fix what you find, or add it to `docs/conventions.md` only if it meets the bar above.
+4. Fix what you find, or add it to `docs/conventions.md` only if it belongs on the board.
 
 ## 3. Measure
 
@@ -78,7 +77,7 @@ with file paths and counts.
 2. Look for inconsistency: duplicated helpers and types (`grep` for repeated guards, `Result`-like
    unions, session lookups, date and id formatting), one-off patterns that differ from
    `docs/conventions.md`, casts on untrusted data, and dead exports.
-3. Update `docs/conventions.md` with what you found that meets the bar above, ordered by payoff,
+3. Update `docs/conventions.md` with what you found that belongs on the board, ordered by payoff,
    and refresh the violation counts.
 4. Work is tracked in GitHub Issues. For each sizeable initiative you will not fix this run,
    search open issues first (`gh api -X GET search/issues -f q='repo:{owner}/{repo} is:issue is:open <keywords>'`)
