@@ -70,11 +70,14 @@ function runModule(source: string, file: string): unknown {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
 
+/** Model code is untrusted, so its exports are only known to be callable, not what they return. */
+const isCallable = (value: unknown): value is () => unknown => typeof value === "function";
+
 /** The initial values of JSCAD's own `getParameterDefinitions`, if the model has one. */
 function defaultParameters(exported: Record<string, unknown>) {
   const params: Record<string, unknown> = {};
   const { getParameterDefinitions } = exported;
-  if (typeof getParameterDefinitions !== "function") return params;
+  if (!isCallable(getParameterDefinitions)) return params;
   const definitions: unknown = getParameterDefinitions();
   if (!Array.isArray(definitions)) return params;
   for (const definition of definitions as Array<unknown>) {
