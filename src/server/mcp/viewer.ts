@@ -189,7 +189,7 @@ export function registerViewer(
     },
     async ({ model_id }) => {
       const model = await findVisible(model_id);
-      if (!model || model.userId !== actor.userId) {
+      if (model?.userId !== actor.userId) {
         return {
           isError: true,
           content: [{ type: "text", text: "The Studio opens only the user's own models." }],

@@ -116,7 +116,8 @@ function readVec3(input: Record<string, unknown>, field: string): Vec3 {
   if (!Array.isArray(value) || value.length !== 3) {
     throw new Error(`Expected ${field} to be three numbers.`);
   }
-  const [x, y, z]: Array<unknown> = value;
+  const items: ReadonlyArray<unknown> = value;
+  const [x, y, z] = items;
   const parts = { x, y, z };
   return [readNumber(parts, "x"), readNumber(parts, "y"), readNumber(parts, "z")];
 }
