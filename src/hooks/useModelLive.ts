@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { isLiveMessage } from "../lib/workspace";
 import type { LiveMessage } from "../lib/workspace";
 
 const RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000];
@@ -34,7 +35,8 @@ export function useModelLive(
       });
       current.addEventListener("message", (event: MessageEvent<unknown>) => {
         if (typeof event.data !== "string" || event.data === "pong") return;
-        handlerRef.current(JSON.parse(event.data) as LiveMessage);
+        const message: unknown = JSON.parse(event.data);
+        if (isLiveMessage(message)) handlerRef.current(message);
       });
       current.addEventListener("close", () => {
         clearInterval(pingTimer);

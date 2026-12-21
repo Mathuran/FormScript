@@ -1,6 +1,8 @@
 import { and, desc, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { modelFiles, modelVersions } from "../../db/schema";
+import { isRecord } from "../../lib/guards";
+import { isModelCheck } from "../../lib/workspace";
 import type { KernelResult } from "../../lib/kernel";
 import type { ModelCheck, VersionSummary } from "../../lib/workspace";
 
@@ -15,12 +17,15 @@ export function toCheck(result: KernelResult): ModelCheck {
 
 function readCheck(row: Pick<VersionRow, "checkStatus" | "checkJson">): ModelCheck | null {
   if (row.checkStatus === null || row.checkJson === null) return null;
+  let details: unknown;
   try {
-    const details = JSON.parse(row.checkJson) as Record<string, unknown>;
-    return { status: row.checkStatus, ...details } as ModelCheck;
+    details = JSON.parse(row.checkJson);
   } catch {
     return null;
   }
+  if (!isRecord(details)) return null;
+  const check = { status: row.checkStatus, ...details };
+  return isModelCheck(check) ? check : null;
 }
 
 export function toSummary(row: VersionRow): VersionSummary {
@@ -37,7 +42,7 @@ export function toSummary(row: VersionRow): VersionSummary {
 export function parseFiles(json: string): Record<string, string> {
   const parsed: unknown = JSON.parse(json);
   const files: Record<string, string> = {};
-  if (typeof parsed !== "object" || parsed === null) return files;
+  if (!isRecord(parsed)) return files;
   for (const [path, source] of Object.entries(parsed)) {
     if (typeof source === "string") files[path] = source;
   }
