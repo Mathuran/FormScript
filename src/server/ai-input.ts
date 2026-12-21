@@ -1,4 +1,4 @@
-import { isRecord } from "./openrouter";
+import { isRecord } from "../lib/guards";
 import type { Bounds, Vec3 } from "../lib/selection";
 
 /** Checks for requests to the AI server functions. Each throws a message naming the field. */

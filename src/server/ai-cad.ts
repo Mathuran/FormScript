@@ -1,9 +1,10 @@
 import { createServerFn } from "@tanstack/react-start";
 import { MAX_SELECTIONS, describeFacing } from "../lib/selection";
 import { getSession } from "../lib/session";
+import { isRecord } from "../lib/guards";
 import { AI_LIMIT_USD, reserveSpend, settleSpend } from "./ai-budget";
 import { readBounds, readImage, readNumber, readText, readVec3 } from "./ai-input";
-import { isRecord, requestCompletion } from "./openrouter";
+import { requestCompletion } from "./openrouter";
 import type { Bounds, SelectionPayload } from "../lib/selection";
 
 const MAX_OUTPUT_TOKENS = 16_000;

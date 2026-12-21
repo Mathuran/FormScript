@@ -1,3 +1,4 @@
+import { isRecord } from "../../lib/guards";
 import type { Diagnostic, GeometryStats, Point3 } from "../../lib/kernel";
 
 // For example: ERROR: Parser error: syntax error in file lib/gears.scad, line 12
@@ -25,12 +26,6 @@ export function parseConsole(log: string) {
     });
   }
   return { diagnostics, echoes };
-}
-
-interface Summary {
-  geometry?: {
-    bounding_box?: { min?: unknown; max?: unknown; size?: unknown };
-  };
 }
 
 /** OpenSCAD writes points as [x, y, z]. */
@@ -109,14 +104,16 @@ export function analyzeStl(stl: ArrayBuffer): StlMesh {
 
 /** Combines OpenSCAD's --summary-file JSON with the STL. Null if the summary lacks geometry. */
 export function readStats(summaryJson: string, stl: ArrayBuffer): GeometryStats | null {
-  let summary: Summary;
+  let summary: unknown;
   try {
-    summary = JSON.parse(summaryJson) as Summary;
+    summary = JSON.parse(summaryJson);
   } catch {
     return null;
   }
-  const box = summary.geometry?.bounding_box;
-  const [min, max, size] = [toPoint(box?.min), toPoint(box?.max), toPoint(box?.size)];
+  const geometry = isRecord(summary) ? summary.geometry : undefined;
+  const box = isRecord(geometry) ? geometry.bounding_box : undefined;
+  if (!isRecord(box)) return null;
+  const [min, max, size] = [toPoint(box.min), toPoint(box.max), toPoint(box.size)];
   if (!min || !max || !size) return null;
   const mesh = analyzeStl(stl);
   return {

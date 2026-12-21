@@ -20,6 +20,9 @@ Keep each entry to a few lines with file paths. The scheduled code quality agent
 Newest first, as `date · PR · message`. Delete a notice after 30 days, or sooner once its content
 lives in a section below.
 
+- 2026-12-21 · quality PR · `isRecord` now lives in `src/lib/guards.ts` (runs anywhere); import it
+  from there. `src/lib/workspace.ts` exports `isModelCheck` and `isLiveMessage` for workspace JSON.
+  Lint now fails on `JSON.parse(...) as X` and on `{ ... } as X`: parse to `unknown` and narrow.
 - 2026-12-18 · PR 33 · Lint now fails on every `@ts-` suppression comment, on unhandled or misused
   promises, on `any` leaking from untyped values, and on deprecated APIs. `pnpm check:ci` runs on
   every PR into `beta`.
@@ -33,8 +36,11 @@ rest one area per PR.
    `ModelResult<T>` (`src/server/models.ts`), `GenerateScadResult` (`src/server/ai-cad.ts`),
    `PreviewResult` (`src/server/preview.ts`) and `KernelResult` (`src/lib/kernel.ts`).
    Consolidate on one generic in `src/lib/` where the shapes agree.
-2. **One `isRecord` guard.** `src/server/ai-cad.ts` has a private `isRecord`, and at least six
-   validators repeat `typeof input !== "object" || input === null`. Export one from `src/lib/`.
+2. **One `isRecord` guard.** It lives in `src/lib/guards.ts`. Still to migrate: the private copy
+   in `src/lib/jscad.ts`, and about 25 inline `typeof x !== "object" || x === null` checks, mostly
+   in server validators (`src/server/models.ts`, `share.ts`, `account.ts`, `preview.ts`,
+   `kernel/python-output.ts`) and `src/mcp-app/` (`host.ts`, `Workspace.tsx`). The CLI
+   (`cli/src/`) and `scripts/` are separate programs and keep their own.
 3. **A `requireUserId()` helper.** `getSession()` then `?.user.id ?? null` then either a redirect
    (reads) or a `SIGNED_OUT` result (mutations) is repeated across `src/server/*.ts`. A helper
    should make the choice between the two explicit at each call site.
@@ -44,15 +50,17 @@ rest one area per PR.
 
 ## Repeated mistakes
 
-- **Casting parsed JSON.** `JSON.parse(...) as X` and `{ ... } as X` hide bad data from the type
-  checker. Narrow with a type guard instead. Known case: `readCheck` in
-  `src/server/workspace/versions.ts`.
+- **Casting external data.** `JSON.parse(...) as X` and `{ ... } as X` are now lint errors, but the
+  same mistake survives on other sources: `(await response.json()) as T` in `request()` in
+  `cli/src/formscript.ts`, and `fileMap(...) as Record<string, string>` in `src/server/api/v1.ts`.
+  Narrow with a type guard instead.
 
 ## Rules not on yet
 
-Violation counts as of 2026-12-18. Turn a rule on in the PR that fixes its last violation.
+Violation counts as of 2026-12-21. Turn a rule on in the PR that fixes its last violation.
 
-- `@typescript-eslint/consistent-type-assertions` with `objectLiteralTypeAssertions: "never"`: 1.
 - TS `erasableSyntaxOnly`: 2 (parameter properties in `src/server/api/v1.ts`).
-- TS `noPropertyAccessFromIndexSignature`: 92.
-- `curly`: 383. A style call for the owner; do not enable without their say-so.
+- `@typescript-eslint/no-confusing-void-expression`: 56 in 21 files.
+- TS `noPropertyAccessFromIndexSignature`: 148. Grows as guards read `Record<string, unknown>`
+  with dot access; decide before it grows further.
+- `curly`: 423. A style call for the owner; do not enable without their say-so.
