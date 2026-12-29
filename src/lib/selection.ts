@@ -18,12 +18,18 @@ export interface FaceSummary extends Bounds {
   triangleCount: number;
 }
 
+/** The patch of surface inside an outline. */
+export interface MarkedPatch extends Bounds {
+  /** Average direction it faces, weighted by how much of each face is seen. Near zero if mixed. */
+  normal: Vec3;
+}
+
 /** One marked part, as sent to the AI. Lengths are in millimetres, in the code's own frame. */
 export interface SelectionPayload {
   /** The number shown to the user, from 1 to `MAX_SELECTIONS`. */
   id: number;
   /** The patch of surface inside the outline, which can be a small part of a large face. */
-  marked: Bounds;
+  marked: MarkedPatch;
   /** Null when the outline marks a spot on a larger face. */
   faces: FaceSummary | null;
   /** Where the camera was, in words. */
@@ -99,6 +105,24 @@ function nameAxes(direction: Vec3) {
 export function describeFacing(normal: Vec3) {
   // Faces all around a hole or a boss cancel out, so an average direction would mislead.
   return Math.hypot(...normal) < 0.5 ? "various directions" : `mostly ${nameAxes(normal)}`;
+}
+
+const describeBounds = ({ min, max, centre }: Bounds) =>
+  `from [${min.join(", ")}] to [${max.join(", ")}], centre [${centre.join(", ")}]`;
+
+/** A marked part's measurements for an AI, one per line. */
+export function describeSelection({ marked, faces, view }: SelectionPayload) {
+  return [
+    `marked area: ${describeBounds(marked)}`,
+    `marked area faces ${describeFacing(marked.normal)}`,
+    ...(faces
+      ? [
+          `faces: ${describeBounds(faces)}`,
+          `faces point in ${describeFacing(faces.normal)}; ${faces.areaMm2} mm2 in ${faces.triangleCount} triangles`,
+        ]
+      : ["faces: none, only a spot on a larger surface"]),
+    `pictures: ${view}`,
+  ];
 }
 
 /** Puts the point of view in words, so "left" and "the back" can be matched to the axes. */

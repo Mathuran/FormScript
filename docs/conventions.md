@@ -20,6 +20,14 @@ Keep each entry to a few lines with file paths. The scheduled code quality agent
 Newest first, as `date · PR · message`. Delete a notice after 30 days, or sooner once its content
 lives in a section below.
 
+- 2026-12-29 · #43 · Server compiles are stored and reused. If a change under `src/server/kernel`
+  changes results or the stored fields, raise `COMPILER_REVISION` in `cache.ts`. Changes to the
+  Dockerfile and the runner scripts are picked up on their own.
+- 2026-12-29 · #43 · Never read a model's files, change them and write them back from outside
+  `ModelWorkspace`. Pass it the change (`replace`, `params`), or `baseVersion` for a whole file.
+- 2026-12-29 · Print checks · Tests run with Vitest: put `*.test.ts` beside the code in `src/` and run
+  `pnpm test`. CI runs them on every PR into `main`. Read compiled geometry with `readMesh`
+  (`src/lib/mesh.ts`), whose triangle `i` is always STL facet `i`.
 - 2026-12-21 · quality PR · `isRecord` now lives in `src/lib/guards.ts` (runs anywhere); import it
   from there. `src/lib/workspace.ts` exports `isModelCheck` and `isLiveMessage` for workspace JSON.
   Lint now fails on `JSON.parse(...) as X` and on `{ ... } as X`: parse to `unknown` and narrow.

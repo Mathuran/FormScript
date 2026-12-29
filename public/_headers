@@ -4,3 +4,9 @@
 # runs the model.
 /assets/jscad.worker-*
   Content-Security-Policy: default-src 'none'; script-src 'unsafe-eval'
+
+# The physics engine. Chat apps run FormScript's view on an origin of their own, and a module
+# from another origin needs CORS. The version is in the file name, so a copy never goes stale.
+/jolt/*
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=31536000, immutable

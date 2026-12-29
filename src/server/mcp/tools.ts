@@ -16,22 +16,29 @@ import {
 } from "../../lib/kernel";
 import { VISIBILITIES } from "../../lib/sharing";
 import { unifiedDiff } from "../../lib/line-diff";
-import { parseParameters, updateParameter } from "../../lib/parameters";
+import { parseParameters } from "../../lib/parameters";
+import { stlToThreeMf } from "../../lib/three-mf";
 import { storeExport } from "../exports";
+
 import { MAX_TITLE_LENGTH } from "../models";
 import { findReadable, forkReadable, searchGallery, setVisibility, shareUrl } from "../sharing";
 import { createModel, revert, workspace } from "../workspace";
 import { getHead, getVersion, listVersions, readFiles } from "../workspace/versions";
 import { IDEMPOTENT_WRITE, PUBLISH, READ_ONLY, WRITE } from "./annotations";
 import { registerDesign } from "./design";
+import { registerMeasure } from "./measure";
+import { registerPrintCheck } from "./print";
+import { registerStressTest } from "./stress";
 import { registerViewer } from "./viewer";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import type { KernelResult, ViewName } from "../../lib/kernel";
-import type { Actor, WriteResult } from "../workspace";
+import type { Actor, FileChange, WriteRequest, WriteResult } from "../workspace";
 
 /** A small picture comes back with every edit, so the agent sees what it changed. */
 const EDIT_PREVIEW_SIZE = 384;
 const DEFAULT_RENDER_SIZE = 768;
+/** How often edit_design starts again when someone else saves at the same moment. */
+const MAX_DESIGN_ATTEMPTS = 4;
 
 const INSTRUCTIONS = `FormScript is a parametric CAD workspace. Models are code that compiles on the server, in one of two kernels: OpenSCAD (the default, .scad files) or build123d (Python, .py files, an OpenCascade B-rep kernel that can also export STEP). Units are millimetres and Z is up.
 
@@ -40,6 +47,8 @@ Workflow: list_models or create_model, read_file, then edit_file. Every edit mak
 Other people's unlisted and public models are read-only: read_file, render, inspect and export work on them by share link, and fork_model copies one into the user's account to edit. search_gallery finds public models; share_model sets who can see one of the user's models. In hosts that show MCP Apps, show_model opens an interactive 3D view with sliders; prefer it to render when the user wants to look at or tune a model. open_workspace opens the user's whole FormScript workspace (library, sliders, code, versions and sharing) for them to work in themselves; when they have a model open there, you are told which one. While it is open it offers tools of its own (get_workspace_view, open_model_in_workspace, show_workspace_panel, try_slider_values) that change what the user sees, and edits you save with edit_file or set_params appear in it within seconds.
 
 Declare primary dimensions as top-level variables with Customizer ranges, such as \`width = 40; // [10:1:100]\` in OpenSCAD or \`width = 40  # [10:1:100]\` in Python, so people can adjust them with sliders. In OpenSCAD the BOSL2 library is installed (include <BOSL2/std.scad>) and no other, and text() has no fonts.
+
+When the user wants to 3D print a model, run check_printability before exporting, fix what it finds in the source where you can, and export with format "3mf".
 
 For build123d, pass language "build123d" to create_model. The entry file is main.py; start it with \`from build123d import *\` and either call show(part) or assign the final shape to \`result\`. print() output comes back as echoes. Use build123d when the user needs fillets, chamfers, lofts or a STEP file for other CAD tools; export with format "step".`;
 
@@ -143,18 +152,12 @@ export function createFormScriptServer(actor: Actor) {
     return (await findReadable(ref, actor.userId))?.model ?? null;
   }
 
-  const write = (
-    id: string,
-    changes: Record<string, string | null>,
-    note: string,
-    entry?: string,
-  ) =>
-    workspace(id).write(
-      id,
-      actor,
-      { changes, message: note, ...(entry === undefined ? {} : { entry }) },
-      { views: ["iso"], imageSize: EDIT_PREVIEW_SIZE, wait: true },
-    );
+  const write = (id: string, request: WriteRequest) =>
+    workspace(id).write(id, actor, request, {
+      views: ["iso"],
+      imageSize: EDIT_PREVIEW_SIZE,
+      wait: true,
+    });
 
   server.registerTool(
     "list_models",
@@ -345,7 +348,7 @@ export function createFormScriptServer(actor: Actor) {
     {
       title: "Edit a file",
       description:
-        "Changes one file and saves a new version, then compiles it and returns errors, stats and an iso preview. Pass `old_string` and `new_string` to replace text that occurs exactly once, `content` to write the whole file (or create it), or `delete: true` to remove it.",
+        "Changes one file and saves a new version, then compiles it and returns errors, stats and an iso preview. Pass `old_string` and `new_string` to replace text that occurs exactly once, `content` to write the whole file (or create it), or `delete: true` to remove it. Replacing a whole file or deleting one also needs `base_version`, and is refused if someone has saved a newer version.",
       annotations: WRITE,
       inputSchema: z.object({
         model_id: modelId,
@@ -354,6 +357,14 @@ export function createFormScriptServer(actor: Actor) {
         new_string: z.string().optional(),
         content: z.string().max(MAX_FILE_LENGTH).optional(),
         delete: z.boolean().optional(),
+        base_version: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe(
+            "The model's version when you last read or wrote this whole file. Needed to replace an existing file with content, or to delete one.",
+          ),
         make_entry: z.boolean().optional().describe("Make this file the one that compiles."),
         message,
       }),
@@ -361,39 +372,22 @@ export function createFormScriptServer(actor: Actor) {
     async (input) => {
       const model = await findModel(input.model_id);
       if (!model) return fail(NOT_FOUND);
-      const files = await readFiles(env.DB, input.model_id);
-      const current = files[input.path];
-      let next: string | null;
-
-      if (input.delete) {
-        if (current === undefined) return fail(`No file "${input.path}".`);
-        next = null;
-      } else if (input.content !== undefined) {
-        next = input.content;
-      } else if (input.old_string !== undefined && input.new_string !== undefined) {
-        if (current === undefined)
-          return fail(`No file "${input.path}". Use content to create it.`);
-        const count = current.split(input.old_string).length - 1;
-        if (count === 0)
-          return fail("old_string was not found. Read the file again and copy the text exactly.");
-        if (count > 1)
-          return fail(
-            `old_string occurs ${count} times. Include more surrounding text so it is unique.`,
-          );
-        next = current.replace(input.old_string, () => input.new_string ?? "");
+      let change: FileChange;
+      if (input.delete) change = null;
+      else if (input.content !== undefined) change = input.content;
+      else if (input.old_string !== undefined && input.new_string !== undefined) {
+        change = { replace: input.old_string, with: input.new_string };
       } else {
         return fail("Pass old_string and new_string, content, or delete.");
       }
-
-      const note =
-        input.message ?? (next === null ? `Deleted ${input.path}` : `Edited ${input.path}`);
       return describeWrite(
-        await write(
-          input.model_id,
-          { [input.path]: next },
-          note,
-          input.make_entry ? input.path : undefined,
-        ),
+        await write(input.model_id, {
+          changes: { [input.path]: change },
+          message:
+            input.message ?? (change === null ? `Deleted ${input.path}` : `Edited ${input.path}`),
+          ...(input.make_entry ? { entry: input.path } : {}),
+          ...(input.base_version === undefined ? {} : { baseVersion: input.base_version }),
+        }),
       );
     },
   );
@@ -412,26 +406,12 @@ export function createFormScriptServer(actor: Actor) {
       }),
     },
     async ({ model_id, values, message: note }) => {
-      const model = await findModel(model_id);
-      if (!model) return fail(NOT_FOUND);
-      const files = await readFiles(env.DB, model_id);
-      let source = files[model.entryFile] ?? "";
-      const known = new Set(
-        parseParameters(source, model.language).map((parameter) => parameter.name),
-      );
-      const unknown = Object.keys(values).filter((name) => !known.has(name));
-      if (unknown.length > 0) {
-        return fail(
-          `Unknown parameters: ${unknown.join(", ")}. Known: ${[...known].join(", ") || "none"}.`,
-        );
-      }
-      for (const [name, value] of Object.entries(values))
-        source = updateParameter(source, model.language, name, value);
+      if (!(await findModel(model_id))) return fail(NOT_FOUND);
       const summary = Object.entries(values)
         .map(([name, value]) => `${name} = ${value}`)
         .join(", ");
       return describeWrite(
-        await write(model_id, { [model.entryFile]: source }, note ?? `Set ${summary}`),
+        await write(model_id, { changes: {}, params: values, message: note ?? `Set ${summary}` }),
       );
     },
   );
@@ -495,6 +475,8 @@ export function createFormScriptServer(actor: Actor) {
       };
     },
   );
+
+  registerMeasure(server, actor, findVisible, describeCompile);
 
   server.registerTool(
     "history",
@@ -582,14 +564,16 @@ export function createFormScriptServer(actor: Actor) {
     {
       title: "Export a file",
       description:
-        "Compiles the current version and returns a download link, valid for an hour: a binary STL, or a STEP file for build123d models. Pass `part` for the STL of one named part; a STEP file always holds every part, by name.",
+        "Compiles the current version and returns a download link, valid for an hour: 3MF or binary STL for 3D printing, or STEP for build123d models. Pass `part` for one named part as 3MF or STL; a STEP file always holds every part, by name.",
       annotations: READ_ONLY,
       inputSchema: z.object({
         model_id: anyModel,
         format: z
-          .enum(["stl", "step"])
+          .enum(["stl", "3mf", "step"])
           .optional()
-          .describe("stl (the default) or step. STEP needs a build123d model."),
+          .describe(
+            "stl (the default), 3mf or step. Prefer 3mf for slicers: it carries units and is smaller. STEP needs a build123d model.",
+          ),
         part: z
           .string()
           .optional()
@@ -608,34 +592,49 @@ export function createFormScriptServer(actor: Actor) {
       if (!compiled.result.ok) return { isError: true, content: describeCompile(compiled.result) };
       if (format === "step") {
         if (part !== undefined)
-          return fail("STEP files hold every part, by name. Leave out part, or export STL.");
+          return fail("STEP files hold every part, by name. Leave out part, or export 3MF or STL.");
         const step = compiled.result.step;
-        if (!step) return fail("STEP export needs a build123d model. OpenSCAD models export STL.");
+        if (!step)
+          return fail("STEP export needs a build123d model. Other models export 3MF and STL.");
         const link = await storeExport(step, model.title, compiled.version, "step");
         return { content: [json({ version: compiled.version, format, ...link })] };
       }
-      const { stl, parts } = compiled.result;
-      if (part !== undefined) {
-        const found = parts.find(({ name }) => name === part);
-        if (!found) {
-          return fail(`No part "${part}". Parts: ${parts.map(({ name }) => name).join(", ")}.`);
-        }
-        const title = `${model.title} ${part}`;
-        const link = await storeExport(partStl(stl, found), title, compiled.version);
-        return { content: [json({ version: compiled.version, part, ...link })] };
+      const { parts } = compiled.result;
+      const found = parts.find(({ name }) => name === part);
+      if (part !== undefined && !found) {
+        return fail(`No part "${part}". Parts: ${parts.map(({ name }) => name).join(", ")}.`);
       }
-      const link = await storeExport(stl, model.title, compiled.version);
-      return { content: [json({ version: compiled.version, ...link })] };
+      const stl = found ? partStl(compiled.result.stl, found) : compiled.result.stl;
+      const title = found ? `${model.title} ${found.name}` : model.title;
+      const details = { version: compiled.version, ...(found ? { part: found.name } : {}) };
+      if (format === "3mf") {
+        const link = await storeExport(
+          await stlToThreeMf(stl, title),
+          title,
+          compiled.version,
+          "3mf",
+        );
+        return { content: [json({ ...details, format, ...link })] };
+      }
+      const link = await storeExport(stl, title, compiled.version);
+      return { content: [json({ ...details, ...link })] };
     },
   );
 
   registerDesign(server, async (id, change, note) => {
-    if (!(await findModel(id))) return fail(NOT_FOUND);
-    const changes = change(await readFiles(env.DB, id));
-    return typeof changes === "string"
-      ? fail(changes)
-      : describeWrite(await write(id, changes, note));
+    for (let attempt = 1; ; attempt++) {
+      // The version is read before the files, so a save in between is refused, never lost.
+      const model = await findModel(id);
+      if (!model) return fail(NOT_FOUND);
+      const changes = change(await readFiles(env.DB, id));
+      if (typeof changes === "string") return fail(changes);
+      const result = await write(id, { changes, message: note, baseVersion: model.headVersion });
+      const conflicted = !result.ok && result.conflict !== undefined;
+      if (!conflicted || attempt === MAX_DESIGN_ATTEMPTS) return describeWrite(result);
+    }
   });
+  registerPrintCheck(server, actor, findVisible);
+  registerStressTest(server, actor, findVisible);
   registerViewer(server, actor, findVisible);
 
   return server;

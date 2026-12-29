@@ -2,12 +2,18 @@ import { env, waitUntil } from "cloudflare:workers";
 import { drizzle } from "drizzle-orm/d1";
 import { cadModels, modelFiles, modelVersions } from "../../db/schema";
 import { checkModelFiles } from "../../lib/design";
-import { getVersion, readFiles } from "./versions";
+import { getHead, getVersion } from "./versions";
 import type { KernelLanguage } from "../../lib/kernel";
 import type { License } from "../../lib/sharing";
-import type { Actor, CompileOptions, WriteRequest, WriteResult } from "./model-workspace";
+import type {
+  Actor,
+  CompileOptions,
+  FileChange,
+  WriteRequest,
+  WriteResult,
+} from "./model-workspace";
 
-export type { Actor, CompileOptions, WriteRequest, WriteResult };
+export type { Actor, CompileOptions, FileChange, WriteRequest, WriteResult };
 
 /** The workspace that owns a model. Every change to a model's files goes through it. */
 export const workspace = (modelId: string) => env.WORKSPACE.getByName(modelId);
@@ -89,9 +95,10 @@ export async function revert(
 ) {
   const target = await getVersion(env.DB, modelId, number);
   if (!target) return { ok: false as const, error: `Version ${number} does not exist.` };
-  const current = await readFiles(env.DB, modelId);
+  const head = await getHead(env.DB, modelId);
+  if (!head) return { ok: false as const, error: "This model has no versions yet." };
   const changes: Record<string, string | null> = { ...target.files };
-  for (const path of Object.keys(current)) {
+  for (const path of Object.keys(head.files)) {
     if (!(path in target.files)) changes[path] = null;
   }
   return workspace(modelId).write(
@@ -100,6 +107,7 @@ export async function revert(
     {
       changes,
       entry: target.entryFile,
+      baseVersion: head.summary.number,
       message: `Restored version ${number}`,
     },
     options,

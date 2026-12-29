@@ -4,6 +4,7 @@ import {
   applyHostFonts,
   applyHostStyleVariables,
 } from "@modelcontextprotocol/ext-apps";
+import type { MeshFile } from "../lib/mesh-file";
 import type { McpUiHostContext } from "@modelcontextprotocol/ext-apps";
 
 /**
@@ -178,13 +179,12 @@ function base64(bytes: ArrayBuffer) {
 }
 
 /**
- * Saves a mesh through the host, since the sandbox blocks download links. Undefined where the
+ * Saves a file through the host, since the sandbox blocks download links. Undefined where the
  * host cannot, so the viewport falls back to its own link.
  */
-export function hostDownload(title: string) {
+export function hostDownload() {
   if (!app.getHostCapabilities()?.downloadFile) return undefined;
-  const name = `${title.replace(/[^\w .-]+/g, "").trim() || "model"}.stl`;
-  return (stl: ArrayBuffer) => {
+  return ({ name, mimeType, bytes }: MeshFile) => {
     app
       .downloadFile({
         contents: [
@@ -192,8 +192,8 @@ export function hostDownload(title: string) {
             type: "resource",
             resource: {
               uri: `file:///${encodeURIComponent(name)}`,
-              mimeType: "model/stl",
-              blob: base64(stl),
+              mimeType,
+              blob: base64(bytes),
             },
           },
         ],

@@ -4,7 +4,7 @@ import { WRITE } from "./annotations";
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import type { Design } from "../../lib/design";
 
-const { parts, joints, stressTests, build } = designSchema.shape;
+const { parts, joints, stressTests } = designSchema.shape;
 
 /** `edit_design`: changes formscript.json section by section, so an agent need not rewrite it. */
 export function registerDesign(
@@ -29,7 +29,6 @@ Name parts in the code first, modelled where they sit in the assembly; inspect l
         parts: parts.unwrap().nullable().optional().describe("Facts by part name."),
         joints: joints.unwrap().nullable().optional().describe("How parts move together."),
         stress_tests: stressTests.unwrap().nullable().optional(),
-        build: build.unwrap().nullable().optional().describe("Assembly steps and items to buy."),
         message: z.string().max(500).optional().describe("A short note for the model's history."),
       }),
     },
@@ -46,8 +45,6 @@ Name parts in the code first, modelled where they sit in the assembly; inspect l
           else if (input.joints) next.joints = input.joints;
           if (input.stress_tests === null) delete next.stressTests;
           else if (input.stress_tests) next.stressTests = input.stress_tests;
-          if (input.build === null) delete next.build;
-          else if (input.build) next.build = input.build;
           return { [DESIGN_FILE]: `${JSON.stringify(next, null, 2)}\n` };
         },
         input.message ?? "Edited the design facts",
