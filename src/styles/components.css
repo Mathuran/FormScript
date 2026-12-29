@@ -337,6 +337,13 @@
     opacity: 1;
   }
 
+  /* A tap leaves :hover on, so on touch screens only say why a control is disabled. */
+  @media (hover: none) {
+    .tooltip-anchor:not(:has(:disabled, :focus-visible)) > .tooltip {
+      display: none;
+    }
+  }
+
   /* A part of the model marked for the AI: its chip by the prompt, and its number in the view. */
   .chip {
     display: inline-flex;

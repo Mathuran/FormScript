@@ -12,7 +12,7 @@ import {
 } from "three";
 import { roundVec3 } from "./selection";
 import type { InterleavedBufferAttribute, PerspectiveCamera, WebGLRenderer } from "three";
-import type { Bounds } from "./selection";
+import type { MarkedPatch } from "./selection";
 
 /** A closed outline in CSS pixels, measured from the canvas's top left corner. */
 export type Lasso = ReadonlyArray<readonly [number, number]>;
@@ -44,7 +44,7 @@ function tracePath(context: CanvasRenderingContext2D, lasso: Lasso, scale: numbe
 export interface Pick {
   /** The triangles of every face mostly inside the outline. Empty if it marks a spot on one. */
   triangleIds: Array<number>;
-  marked: Bounds;
+  marked: MarkedPatch;
 }
 
 type Positions = BufferAttribute | InterleavedBufferAttribute;
@@ -220,6 +220,7 @@ export function createPicker(renderer: WebGLRenderer) {
       const min = new Vector3(Infinity, Infinity, Infinity);
       const max = new Vector3(-Infinity, -Infinity, -Infinity);
       const centre = new Vector3();
+      const facingSum = new Vector3();
       let samples = 0;
       const step = Math.ceil(hits.length / MAX_SAMPLES);
       for (let index = 0; index < hits.length; index += step) {
@@ -245,6 +246,7 @@ export function createPicker(renderer: WebGLRenderer) {
         min.min(point);
         max.max(point);
         centre.add(point);
+        facingSum.add(normal);
         samples++;
       }
       if (samples === 0) return null;
@@ -255,6 +257,7 @@ export function createPicker(renderer: WebGLRenderer) {
           min: roundVec3(min.toArray()),
           max: roundVec3(max.toArray()),
           centre: roundVec3(centre.divideScalar(samples).toArray()),
+          normal: roundVec3(facingSum.divideScalar(samples).toArray()),
         },
       };
     },

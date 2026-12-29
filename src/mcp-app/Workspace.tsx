@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ParameterSliders } from "../components/ParameterSliders";
 import { Viewport3D } from "../components/Viewport3D";
+import { useSelections } from "../hooks/useSelections";
+import { MAX_SELECTIONS } from "../lib/selection";
 import { VISIBILITIES, VISIBILITY_LABELS, isVisibility } from "../lib/sharing";
 import { EMBED_READY, EMBED_SIGN_IN } from "../lib/embed";
 import { PYTHON_STARTER_CODE, STARTER_CODE } from "../lib/starter-model";
@@ -15,6 +17,8 @@ import {
   structured,
   textOf,
 } from "./host";
+import { SpotBar } from "./SpotBar";
+import { canSendRequests, describeSpots, sendSpotRequest } from "./spot-request";
 import { useLiveModel } from "./useLiveModel";
 import { CardSkeleton } from "./Viewer";
 import type { AppTool, Theme } from "./host";
@@ -99,6 +103,9 @@ const FOLLOW_MS = 4_000;
 /** After this many checks with no change, check less often. */
 const FOLLOW_QUIET_CHECKS = 30;
 const FOLLOW_SLOW_MS = 15_000;
+
+const SENDING = "Sending to the chat…";
+const SENT = "Sent to the chat. The change shows here once it is saved.";
 
 const PANELS = ["library", "sliders", "code", "versions", "share"] as const;
 type Panel = (typeof PANELS)[number];
@@ -229,6 +236,14 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
   /** A version saved elsewhere while the user had unsaved changes here. */
   const [pending, setPending] = useState<Head | null>(null);
 
+  const marks = useSelections(stl);
+  const spots = marks.selections;
+  /** What the user wants changed at the marked spots. */
+  const [request, setRequest] = useState("");
+  const [sending, setSending] = useState(false);
+  /** Checks for a new version that found none, in a row. */
+  const quietChecks = useRef(0);
+
   const fullscreen = host.displayMode === "fullscreen";
   const canFullscreen = host.availableDisplayModes?.includes("fullscreen") ?? false;
 
@@ -240,7 +255,10 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
         keepTab && current && current in next.files ? current : next.entryFile,
       );
       setDrafts({});
-      if (!keepTab) setTab(next.parameters.length > 0 ? "sliders" : "code");
+      if (!keepTab) {
+        setTab(next.parameters.length > 0 ? "sliders" : "code");
+        setRequest("");
+      }
       // Claude knows what is on screen, so "make it taller" means this model.
       await app
         .updateModelContext({
@@ -332,6 +350,37 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
     if (result) await afterWrite(textOf(result));
   }
 
+  /** Asks the chat for a change at the marked spots. The marks and text stay if it fails. */
+  async function sendRequest() {
+    if (!model) return;
+    setSending(true);
+    setNote(null);
+    setMessage(SENDING);
+    // The change may land soon, so look for it often again.
+    quietChecks.current = 0;
+    try {
+      await sendSpotRequest({ model, values: live.values, spots, request: request.trim() });
+      quietChecks.current = 0;
+      setRequest("");
+      marks.clear();
+      // Some hosts answer only after the agent has replied, when its version is already announced.
+      setMessage((current) => (current === SENDING ? SENT : current));
+    } catch {
+      setMessage((current) => (current === SENDING ? null : current));
+      setNote("The chat did not take the request. Try again.");
+    } finally {
+      setSending(false);
+    }
+  }
+
+  function whyMarkingIsBlocked() {
+    if (model?.readOnly) return "Fork this model to ask for changes";
+    if (sending) return "Wait for the request to send";
+    if (busy || opening !== null || !stl) return "Wait for the model to load";
+    if (spots.length >= MAX_SELECTIONS) return `Up to ${MAX_SELECTIONS} spots at a time`;
+    return null;
+  }
+
   async function restore(version: number) {
     if (!model) return;
     const result = await run(() => callTool("revert", { model_id: model.id, version }));
@@ -398,26 +447,26 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
   useEffect(() => {
     if (modelId === undefined || modelVersion === undefined) return;
     let stopped = false;
-    let quiet = 0;
+    quietChecks.current = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     async function check() {
       if (document.visibilityState === "visible" && !busyRef.current) {
         try {
           const head = structured(await callTool("workspace_head", { model_id: modelId }), "head");
           if (isHead(head) && modelVersion !== undefined && head.version > modelVersion) {
-            quiet = 0;
+            quietChecks.current = 0;
             if (!stopped) onNewVersion.current(head);
           } else {
-            quiet++;
+            quietChecks.current++;
           }
         } catch {
-          quiet++;
+          quietChecks.current++;
         }
       }
       if (!stopped) {
         timer = setTimeout(
           () => void check(),
-          quiet > FOLLOW_QUIET_CHECKS ? FOLLOW_SLOW_MS : FOLLOW_MS,
+          quietChecks.current > FOLLOW_QUIET_CHECKS ? FOLLOW_SLOW_MS : FOLLOW_MS,
         );
       }
     }
@@ -447,6 +496,7 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
             unsavedSliderValues: live.values,
             unsavedFiles: Object.keys(drafts).filter((path) => drafts[path] !== model.files[path]),
             problem: model.problem,
+            ...(spots.length > 0 && { markedSpots: describeSpots(spots) }),
           },
         }),
       }),
@@ -800,15 +850,34 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
       </header>
       {status}
       <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,45fr)_minmax(0,55fr)] sm:grid-cols-[minmax(0,1fr)_22rem] sm:grid-rows-1">
-        <div className="min-h-0">
-          <Viewport3D
-            stlBuffer={stl}
-            compileMs={null}
-            isCompiling={busy || opening !== null}
-            colorScheme={theme}
-            compact={isNarrow()}
-            {...(download && { onDownload: download })}
-          />
+        <div className="flex min-h-0 flex-col">
+          <div className="min-h-0 flex-1">
+            <Viewport3D
+              stlBuffer={stl}
+              compileMs={null}
+              isCompiling={busy || opening !== null}
+              colorScheme={theme}
+              compact={isNarrow()}
+              {...(canSendRequests() && {
+                selecting: {
+                  selections: spots,
+                  onSelect: marks.add,
+                  blockedReason: whyMarkingIsBlocked(),
+                },
+              })}
+              {...(download && { onDownload: download })}
+            />
+          </div>
+          {spots.length > 0 && (
+            <SpotBar
+              ids={spots.map(({ id }) => id)}
+              request={request}
+              sending={sending}
+              onChange={setRequest}
+              onRemove={marks.remove}
+              onSend={() => void sendRequest()}
+            />
+          )}
         </div>
         <section className="border-line flex min-h-0 flex-col border-t sm:border-t-0 sm:border-l">
           <div role="tablist" className="border-line flex gap-1 overflow-x-auto border-b p-2">

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useAiCad } from "../hooks/useAiCad";
 import { useModelLive } from "../hooks/useModelLive";
 import { useOpenScadCompiler } from "../hooks/useOpenScadCompiler";
+import { useSelections } from "../hooks/useSelections";
 import { useServerCompiler } from "../hooks/useServerCompiler";
 import { LANGUAGE_INFO, compilesInBrowser } from "../lib/kernel";
 import { parseParameters, updateParameter } from "../lib/parameters";
@@ -26,15 +27,12 @@ import { ShareSettings } from "./ShareSettings";
 import { useErrorToast } from "./toast";
 import { Viewport3D } from "./Viewport3D";
 import type { KernelLanguage } from "../lib/kernel";
-import type { ModelSelection } from "../lib/selection";
 import type { License, Visibility } from "../lib/sharing";
 import type { GeneratedModel } from "../server/ai-cad";
 import type { LiveMessage, ModelCheck, VersionSummary } from "../lib/workspace";
 import type { NewSelection } from "./Viewport3D";
 
 const SLIDER_DEBOUNCE_MS = 150;
-
-const NO_SELECTIONS: Array<ModelSelection> = [];
 
 export interface WorkbenchModel {
   /** Absent until the model is first saved. */
@@ -90,9 +88,8 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
   const pendingPromptRef = useRef("");
   /** The model as it was before the latest prompt, so the user can go back. */
   const [beforePrompt, setBeforePrompt] = useState<Omit<WorkbenchModel, "id"> | null>(null);
-  /** The marked parts, with the compiled model they were marked on: they fit no other. */
-  const [marked, setMarked] = useState({ on: stlBuffer, selections: NO_SELECTIONS });
-  const selections = marked.on === stlBuffer ? marked.selections : NO_SELECTIONS;
+  const marks = useSelections(stlBuffer);
+  const { selections } = marks;
   const promptInputRef = useRef<HTMLTextAreaElement>(null);
   const navigate = useNavigate();
   const showError = useErrorToast();
@@ -205,7 +202,7 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
     setCode(entrySource);
     setSaved((current) => ({ ...current, title: title.trim(), scadCode: entrySource }));
     setBeforePrompt(null);
-    setMarked({ on: null, selections: NO_SELECTIONS });
+    marks.clear();
     setIncoming(null);
     void compile(entrySource);
   }
@@ -261,7 +258,7 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
   function changeParameter(name: string, value: number) {
     const nextCode = updateParameter(code, language, name, value);
     setCode(nextCode);
-    setMarked({ on: null, selections: NO_SELECTIONS });
+    marks.clear();
     clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => void compile(nextCode), SLIDER_DEBOUNCE_MS);
   }
@@ -300,16 +297,12 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
   }
 
   function addSelection(selection: NewSelection) {
-    const used = new Set(selections.map(({ id: usedId }) => usedId));
-    let next = 1;
-    while (used.has(next)) next++;
-    setMarked({ on: stlBuffer, selections: [...selections, { ...selection, id: next }] });
+    marks.add(selection);
     promptInputRef.current?.focus();
   }
 
   function removeSelection(selectionId: number) {
-    const rest = selections.filter((selection) => selection.id !== selectionId);
-    setMarked({ on: stlBuffer, selections: rest });
+    marks.remove(selectionId);
     promptInputRef.current?.focus();
   }
 
