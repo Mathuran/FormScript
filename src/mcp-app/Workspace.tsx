@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ParameterSliders } from "../components/ParameterSliders";
-import { Viewport3D } from "../components/Viewport3D";
 import { useSelections } from "../hooks/useSelections";
 import { MAX_SELECTIONS } from "../lib/selection";
 import { VISIBILITIES, VISIBILITY_LABELS, isVisibility } from "../lib/sharing";
@@ -17,6 +16,7 @@ import {
   structured,
   textOf,
 } from "./host";
+import { ModelView } from "./ModelView";
 import { SpotBar } from "./SpotBar";
 import { canSendRequests, describeSpots, sendSpotRequest } from "./spot-request";
 import { useLiveModel } from "./useLiveModel";
@@ -646,13 +646,13 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
         {status}
         {model ? (
           <div className="h-72 sm:h-96">
-            <Viewport3D
-              stlBuffer={stl}
-              compileMs={null}
+            <ModelView
+              stl={stl}
+              shape={live.shape ?? model}
               isCompiling={busy}
               tapToTurn
               compact
-              colorScheme={theme}
+              theme={theme}
             />
           </div>
         ) : models.length === 0 ? (
@@ -853,11 +853,11 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
       <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,45fr)_minmax(0,55fr)] sm:grid-cols-[minmax(0,1fr)_22rem] sm:grid-rows-1">
         <div className="flex min-h-0 flex-col">
           <div className="min-h-0 flex-1">
-            <Viewport3D
-              stlBuffer={stl}
-              compileMs={null}
+            <ModelView
+              stl={stl}
+              shape={live.shape ?? model}
               isCompiling={busy || opening !== null}
-              colorScheme={theme}
+              theme={theme}
               compact={isNarrow()}
               title={model.title}
               {...(canSendRequests() && {
