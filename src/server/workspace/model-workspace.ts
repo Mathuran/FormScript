@@ -3,6 +3,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { cadModels, modelFiles, modelVersions } from "../../db/schema";
 import { MAX_IMAGE_SIZE, checkFiles } from "../../lib/kernel";
+import { parseParameters, updateParameter } from "../../lib/parameters";
 import { compileOnServer } from "../kernel";
 import { getHead, toCheck, toSummary } from "./versions";
 import type { BatchItem } from "drizzle-orm/batch";
@@ -15,9 +16,22 @@ export interface Actor extends Author {
   userId: string;
 }
 
+/**
+ * New source for a file, null to delete it, or a replacement of text that occurs in it exactly
+ * once. A replacement is worked out on the newest source, so it keeps edits made meanwhile.
+ */
+export type FileChange = string | null | { replace: string; with: string };
+
 export interface WriteRequest {
-  /** Path to new source, or null to delete the file. Files not named stay as they are. */
-  changes: Record<string, string | null>;
+  /** By path. Files not named stay as they are. */
+  changes: Record<string, FileChange>;
+  /** Customizer values to set in the entry file, on its newest source. */
+  params?: Record<string, number>;
+  /**
+   * The version the caller's changes were made to. The write is refused if a newer one exists.
+   * Required to replace or delete a whole file, which would otherwise drop edits made meanwhile.
+   */
+  baseVersion?: number;
   /** A new entry file. Defaults to the current one. */
   entry?: string;
   message: string;
@@ -39,12 +53,57 @@ export type WriteResult =
       /** Present when `wait` was set and a compile ran. */
       compile?: KernelResult;
     }
-  | { ok: false; error: string };
+  | {
+      ok: false;
+      error: string;
+      /** Set when the model has changed since `baseVersion`: its newest version. */
+      conflict?: VersionSummary;
+    };
 
 /** Gallery thumbnails are square PNGs of the iso view. */
 const THUMBNAIL_SIZE = 512;
 
 const NO_COMPILE: CompileOptions = { views: [], imageSize: 512, wait: false };
+
+/** What a compile needs to know about the version it is for. */
+interface Snapshot {
+  number: number;
+  entry: string;
+  files: Record<string, string>;
+}
+
+/** Applies a write to `files` in place. Returns why it cannot be done, or null. */
+function applyChanges(
+  files: Record<string, string>,
+  { changes, baseVersion }: WriteRequest,
+): string | null {
+  for (const [path, change] of Object.entries(changes)) {
+    const current = files[path];
+    if (current === undefined) {
+      if (typeof change !== "string") return `No file "${path}".`;
+      files[path] = change;
+      continue;
+    }
+    if (change === null || typeof change === "string") {
+      if (change === current) continue;
+      if (baseVersion === undefined) {
+        return `Replacing or deleting "${path}" needs the base version: the one you last read it at. Read the file again and pass its version.`;
+      }
+      if (change === null) delete files[path];
+      else files[path] = change;
+      continue;
+    }
+    const count = current.split(change.replace).length - 1;
+    if (count === 0) {
+      return `That text was not found in "${path}". Read the file again and copy the text exactly.`;
+    }
+    if (count > 1) {
+      return `That text occurs ${count} times in "${path}". Include more surrounding text so it is unique.`;
+    }
+    files[path] = current.replace(change.replace, () => change.with);
+  }
+  return null;
+}
 
 /**
  * One per model, named by model id: the only writer of that model's files and versions. Writes
@@ -71,7 +130,16 @@ export class ModelWorkspace extends DurableObject<Env> {
     const committed = await this.#serially(() => this.#commit(modelId, actor, request));
     if (!committed.ok || !committed.changed) return committed;
     const compiled = this.#serially(() =>
-      this.#compile(modelId, actor.userId, committed.version.number, committed.files, options),
+      this.#compile(
+        modelId,
+        actor.userId,
+        {
+          number: committed.version.number,
+          entry: committed.version.entryFile,
+          files: committed.files,
+        },
+        options,
+      ),
     );
     if (options.wait) return { ...committed, compile: await compiled };
     this.ctx.waitUntil(compiled);
@@ -83,7 +151,9 @@ export class ModelWorkspace extends DurableObject<Env> {
     return this.#serially(async () => {
       const head = await getHead(this.env.DB, modelId);
       if (!head) return null;
-      const result = await this.#compile(modelId, userId, head.summary.number, head.files, options);
+      const { number, entryFile: entry } = head.summary;
+      const snapshot = { number, entry, files: head.files };
+      const result = await this.#compile(modelId, userId, snapshot, options);
       return { version: head.summary.number, result };
     });
   }
@@ -93,7 +163,8 @@ export class ModelWorkspace extends DurableObject<Env> {
     await this.#serially(async () => {
       const head = await getHead(this.env.DB, modelId);
       if (head?.summary.number !== number) return;
-      await this.#compile(modelId, userId, number, head.files, NO_COMPILE);
+      const snapshot = { number, entry: head.summary.entryFile, files: head.files };
+      await this.#compile(modelId, userId, snapshot, NO_COMPILE);
     });
   }
 
@@ -110,6 +181,16 @@ export class ModelWorkspace extends DurableObject<Env> {
       .limit(1);
     if (!model) return { ok: false as const, error: "That model no longer exists." };
 
+    if (request.baseVersion !== undefined && request.baseVersion !== model.headVersion) {
+      const newest = (await getHead(this.env.DB, modelId))?.summary;
+      const by = newest ? ` by ${newest.author.label}` : "";
+      return {
+        ok: false as const,
+        error: `Not saved: the model has changed since version ${request.baseVersion}. Version ${model.headVersion}${by} is the newest. Read it, then make your change again.`,
+        ...(newest ? { conflict: newest } : {}),
+      };
+    }
+
     const current = await db
       .select({ path: modelFiles.path, content: modelFiles.content })
       .from(modelFiles)
@@ -118,12 +199,25 @@ export class ModelWorkspace extends DurableObject<Env> {
       current.map(({ path, content }) => [path, content]),
     );
     const before = new Map(Object.entries(files));
-    for (const [path, source] of Object.entries(request.changes)) {
-      if (source === null) delete files[path];
-      else files[path] = source;
-    }
     const entry = request.entry ?? model.entryFile;
-    const problem = checkFiles(files, entry, model.language);
+    let problem = applyChanges(files, request);
+    if (problem) return { ok: false as const, error: problem };
+    if (request.params) {
+      let source = files[entry] ?? "";
+      const known = parseParameters(source, model.language).map((parameter) => parameter.name);
+      const unknown = Object.keys(request.params).filter((name) => !known.includes(name));
+      if (unknown.length > 0) {
+        return {
+          ok: false as const,
+          error: `Unknown parameters: ${unknown.join(", ")}. Known: ${known.join(", ") || "none"}.`,
+        };
+      }
+      for (const [name, value] of Object.entries(request.params)) {
+        source = updateParameter(source, model.language, name, value);
+      }
+      files[entry] = source;
+    }
+    problem = checkFiles(files, entry, model.language);
     if (problem) return { ok: false as const, error: problem };
 
     const removed = [...before.keys()].filter((path) => !(path in files));
@@ -183,40 +277,49 @@ export class ModelWorkspace extends DurableObject<Env> {
   async #compile(
     modelId: string,
     userId: string,
-    number: number,
-    files: Record<string, string>,
+    { number, entry, files }: Snapshot,
     options: CompileOptions,
   ): Promise<KernelResult> {
     const [model] = await drizzle(this.env.DB)
       .select({
-        entryFile: cadModels.entryFile,
+        ownerId: cadModels.userId,
         language: cadModels.language,
         visibility: cadModels.visibility,
         headVersion: cadModels.headVersion,
+        thumbnailVersion: cadModels.thumbnailVersion,
       })
       .from(cadModels)
       .where(eq(cadModels.id, modelId))
       .limit(1);
+    if (!model) {
+      return { ok: false, reason: "unavailable", message: "That model no longer exists." };
+    }
+    // Someone else looking at a shared model leaves the owner's records as they are.
+    const isOwner = model.ownerId === userId;
     // A public model's gallery thumbnail follows its newest version, from the same compile.
-    const thumbnail =
-      model?.visibility === "public" &&
+    const needsThumbnail =
+      isOwner &&
+      model.visibility === "public" &&
       number === model.headVersion &&
-      !options.views.includes("iso");
+      number !== model.thumbnailVersion;
+    const thumbnail = needsThumbnail && !options.views.includes("iso");
     const result = await compileOnServer(userId, modelId, {
-      language: model?.language ?? "openscad",
+      language: model.language,
       files,
-      entry: model?.entryFile ?? "main.scad",
+      entry,
       views: thumbnail ? [...options.views, "iso"] : options.views,
       imageSize: Math.min(
         thumbnail ? Math.max(options.imageSize, THUMBNAIL_SIZE) : options.imageSize,
         MAX_IMAGE_SIZE,
       ),
     });
-    const check = toCheck(result);
-    if (check.status !== "skipped") await this.#recordCheck(modelId, number, check);
-    this.#broadcast({ type: "check", number, check });
+    if (isOwner) {
+      const check = toCheck(result);
+      if (check.status !== "skipped") await this.#recordCheck(modelId, number, check);
+      this.#broadcast({ type: "check", number, check });
+    }
     if (!result.ok) return result;
-    if (model?.visibility === "public" && number === model.headVersion) {
+    if (needsThumbnail) {
       const iso = result.views.find((view) => view.view === "iso");
       if (iso) await this.#storeThumbnail(modelId, number, iso.png);
     }

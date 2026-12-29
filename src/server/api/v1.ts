@@ -243,20 +243,10 @@ const routes: Array<{ method: string; pattern: RegExp; run: Route }> = [
     method: "PUT",
     pattern: /^models\/([0-9a-f-]{36})\/files$/,
     run: async (actor, request, [modelId = ""]) => {
-      const model = await owned(modelId, actor);
+      await owned(modelId, actor);
       const input = await body(request);
       const changes = fileMap(input.changes, true);
       if (Object.keys(changes).length === 0) throw new ApiError(400, "changes is empty.");
-      // The CLI sends the version it last pulled, so it never overwrites edits it has not seen.
-      if (typeof input.baseVersion === "number" && input.baseVersion !== model.headVersion) {
-        throw new ApiError(
-          409,
-          `The model changed since version ${input.baseVersion}. Pull first.`,
-          {
-            version: model.headVersion,
-          },
-        );
-      }
       const message =
         typeof input.message === "string" && input.message.trim()
           ? input.message.trim().slice(0, 500)
@@ -267,11 +257,19 @@ const routes: Array<{ method: string; pattern: RegExp; run: Route }> = [
         {
           changes,
           message,
+          // The CLI sends the version it last pulled, so it never overwrites edits it has not seen.
+          ...(typeof input.baseVersion === "number" ? { baseVersion: input.baseVersion } : {}),
           ...(typeof input.entry === "string" ? { entry: input.entry } : {}),
         },
         { views: [], imageSize: 512, wait: true },
       );
-      if (!result.ok) throw new ApiError(400, result.error);
+      if (!result.ok) {
+        if (!result.conflict) throw new ApiError(400, result.error);
+        const { number, author } = result.conflict;
+        throw new ApiError(409, `${author.label} has saved version ${number} since. Pull first.`, {
+          version: number,
+        });
+      }
       return Response.json({
         version: result.version.number,
         changed: result.changed,

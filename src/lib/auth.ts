@@ -8,6 +8,7 @@ import { tanstackStartCookies } from "better-auth/tanstack-start";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "../db/schema";
+import { deleteCompiled } from "../server/kernel/compiled-folder";
 import { fetchClientMetadata } from "./client-metadata-fetch";
 import { embedSignIn } from "./embed-sign-in";
 
@@ -41,6 +42,7 @@ export function createAuth(env: Env) {
           if (models.length > 0) {
             await env.EXPORTS.delete(models.map((model) => `thumbnails/${model.id}.png`));
           }
+          await deleteCompiled(env.EXPORTS, id);
         },
       },
     },

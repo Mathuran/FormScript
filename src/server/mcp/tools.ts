@@ -15,7 +15,7 @@ import {
 } from "../../lib/kernel";
 import { VISIBILITIES } from "../../lib/sharing";
 import { unifiedDiff } from "../../lib/line-diff";
-import { parseParameters, updateParameter } from "../../lib/parameters";
+import { parseParameters } from "../../lib/parameters";
 import { storeExport } from "../exports";
 import { MAX_TITLE_LENGTH } from "../models";
 import { findReadable, forkReadable, searchGallery, setVisibility, shareUrl } from "../sharing";
@@ -25,7 +25,7 @@ import { IDEMPOTENT_WRITE, PUBLISH, READ_ONLY, WRITE } from "./annotations";
 import { registerViewer } from "./viewer";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import type { KernelResult, ViewName } from "../../lib/kernel";
-import type { Actor, WriteResult } from "../workspace";
+import type { Actor, FileChange, WriteRequest, WriteResult } from "../workspace";
 
 /** A small picture comes back with every edit, so the agent sees what it changed. */
 const EDIT_PREVIEW_SIZE = 384;
@@ -140,18 +140,12 @@ export function createFormScriptServer(actor: Actor) {
     return (await findReadable(ref, actor.userId))?.model ?? null;
   }
 
-  const write = (
-    id: string,
-    changes: Record<string, string | null>,
-    note: string,
-    entry?: string,
-  ) =>
-    workspace(id).write(
-      id,
-      actor,
-      { changes, message: note, ...(entry === undefined ? {} : { entry }) },
-      { views: ["iso"], imageSize: EDIT_PREVIEW_SIZE, wait: true },
-    );
+  const write = (id: string, request: WriteRequest) =>
+    workspace(id).write(id, actor, request, {
+      views: ["iso"],
+      imageSize: EDIT_PREVIEW_SIZE,
+      wait: true,
+    });
 
   server.registerTool(
     "list_models",
@@ -342,7 +336,7 @@ export function createFormScriptServer(actor: Actor) {
     {
       title: "Edit a file",
       description:
-        "Changes one file and saves a new version, then compiles it and returns errors, stats and an iso preview. Pass `old_string` and `new_string` to replace text that occurs exactly once, `content` to write the whole file (or create it), or `delete: true` to remove it.",
+        "Changes one file and saves a new version, then compiles it and returns errors, stats and an iso preview. Pass `old_string` and `new_string` to replace text that occurs exactly once, `content` to write the whole file (or create it), or `delete: true` to remove it. Replacing a whole file or deleting one also needs `base_version`, and is refused if someone has saved a newer version.",
       annotations: WRITE,
       inputSchema: z.object({
         model_id: modelId,
@@ -351,6 +345,14 @@ export function createFormScriptServer(actor: Actor) {
         new_string: z.string().optional(),
         content: z.string().max(MAX_FILE_LENGTH).optional(),
         delete: z.boolean().optional(),
+        base_version: z
+          .number()
+          .int()
+          .min(1)
+          .optional()
+          .describe(
+            "The model's version when you last read or wrote this whole file. Needed to replace an existing file with content, or to delete one.",
+          ),
         make_entry: z.boolean().optional().describe("Make this file the one that compiles."),
         message,
       }),
@@ -358,39 +360,22 @@ export function createFormScriptServer(actor: Actor) {
     async (input) => {
       const model = await findModel(input.model_id);
       if (!model) return fail(NOT_FOUND);
-      const files = await readFiles(env.DB, input.model_id);
-      const current = files[input.path];
-      let next: string | null;
-
-      if (input.delete) {
-        if (current === undefined) return fail(`No file "${input.path}".`);
-        next = null;
-      } else if (input.content !== undefined) {
-        next = input.content;
-      } else if (input.old_string !== undefined && input.new_string !== undefined) {
-        if (current === undefined)
-          return fail(`No file "${input.path}". Use content to create it.`);
-        const count = current.split(input.old_string).length - 1;
-        if (count === 0)
-          return fail("old_string was not found. Read the file again and copy the text exactly.");
-        if (count > 1)
-          return fail(
-            `old_string occurs ${count} times. Include more surrounding text so it is unique.`,
-          );
-        next = current.replace(input.old_string, () => input.new_string ?? "");
+      let change: FileChange;
+      if (input.delete) change = null;
+      else if (input.content !== undefined) change = input.content;
+      else if (input.old_string !== undefined && input.new_string !== undefined) {
+        change = { replace: input.old_string, with: input.new_string };
       } else {
         return fail("Pass old_string and new_string, content, or delete.");
       }
-
-      const note =
-        input.message ?? (next === null ? `Deleted ${input.path}` : `Edited ${input.path}`);
       return describeWrite(
-        await write(
-          input.model_id,
-          { [input.path]: next },
-          note,
-          input.make_entry ? input.path : undefined,
-        ),
+        await write(input.model_id, {
+          changes: { [input.path]: change },
+          message:
+            input.message ?? (change === null ? `Deleted ${input.path}` : `Edited ${input.path}`),
+          ...(input.make_entry ? { entry: input.path } : {}),
+          ...(input.base_version === undefined ? {} : { baseVersion: input.base_version }),
+        }),
       );
     },
   );
@@ -409,26 +394,12 @@ export function createFormScriptServer(actor: Actor) {
       }),
     },
     async ({ model_id, values, message: note }) => {
-      const model = await findModel(model_id);
-      if (!model) return fail(NOT_FOUND);
-      const files = await readFiles(env.DB, model_id);
-      let source = files[model.entryFile] ?? "";
-      const known = new Set(
-        parseParameters(source, model.language).map((parameter) => parameter.name),
-      );
-      const unknown = Object.keys(values).filter((name) => !known.has(name));
-      if (unknown.length > 0) {
-        return fail(
-          `Unknown parameters: ${unknown.join(", ")}. Known: ${[...known].join(", ") || "none"}.`,
-        );
-      }
-      for (const [name, value] of Object.entries(values))
-        source = updateParameter(source, model.language, name, value);
+      if (!(await findModel(model_id))) return fail(NOT_FOUND);
       const summary = Object.entries(values)
         .map(([name, value]) => `${name} = ${value}`)
         .join(", ");
       return describeWrite(
-        await write(model_id, { [model.entryFile]: source }, note ?? `Set ${summary}`),
+        await write(model_id, { changes: {}, params: values, message: note ?? `Set ${summary}` }),
       );
     },
   );
