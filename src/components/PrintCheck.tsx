@@ -85,14 +85,11 @@ function Report({ stlBuffer, onPointOut }: PrintCheckProps) {
           value={printer}
           onChange={(event) => choosePrinter(event.target.value)}
         >
-          {PRINTER_IDS.map((id) => {
-            const { name, bed } = PRINTERS[id];
-            return (
-              <option key={id} value={id}>
-                {name} ({bed.x} × {bed.y} × {bed.z} mm)
-              </option>
-            );
-          })}
+          {PRINTER_IDS.map((id) => (
+            <option key={id} value={id}>
+              {PRINTERS[id].name}
+            </option>
+          ))}
         </select>
       </label>
       <div role="status">
