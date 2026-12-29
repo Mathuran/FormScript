@@ -385,11 +385,21 @@ async function render(
   }
 }
 
-async function exportFile(ref: string | undefined, output: string | undefined, step: boolean) {
+async function exportFile(
+  ref: string | undefined,
+  output: string | undefined,
+  step: boolean,
+  threeMf: boolean,
+) {
   const config = await loadConfig();
   const id = await target(ref);
-  // STEP when asked for, or when the output file is named .step or .stp.
-  const format = step || /\.(step|stp)$/i.test(output ?? "") ? "step" : "stl";
+  // What was asked for, or what the output file's name says.
+  const format =
+    step || /\.(step|stp)$/i.test(output ?? "")
+      ? "step"
+      : threeMf || /\.3mf$/i.test(output ?? "")
+        ? "3mf"
+        : "stl";
   const bytes = await api<ArrayBuffer>(config, "GET", `models/${encodeURIComponent(id)}/${format}`);
   const file = resolve(output ?? `model.${format}`);
   await writeFile(file, Buffer.from(bytes));
@@ -525,7 +535,7 @@ Usage:
   formscript push [-m message] [folder]            Upload local edits as a new version
   formscript watch [folder]                        Push on save, pull versions made elsewhere
   formscript render [model|folder] [--views iso,front,top,right] [--size 768] [--out dir]
-  formscript export [model|folder] [-o model.stl] [--step]   Download the STL, or STEP for build123d
+  formscript export [model|folder] [-o model.stl] [--3mf | --step]   Download STL, 3MF, or STEP for build123d
   formscript create <title> [folder] [--entry main.scad]   Make a model from local .scad, .py or .js files
   formscript fork <model|share link> [folder]      Copy a model into your account and pull it
 
@@ -544,6 +554,7 @@ async function main() {
       out: { type: "string", short: "o" },
       entry: { type: "string" },
       step: { type: "boolean" },
+      "3mf": { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -567,7 +578,7 @@ async function main() {
     case "render":
       return render(first, values);
     case "export":
-      return exportFile(first, values.out, values.step ?? false);
+      return exportFile(first, values.out, values.step ?? false, values["3mf"] ?? false);
     case "create":
       return create(first, second, values.entry);
     case "fork":

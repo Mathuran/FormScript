@@ -27,7 +27,7 @@ export function Viewer({ initial, host, theme, onToggleFullscreen }: ViewerProps
   if (!model) return <CardSkeleton />;
 
   const fullscreen = host.displayMode === "fullscreen";
-  const download = hostDownload(model.title);
+  const download = hostDownload();
   const canFullscreen = host.availableDisplayModes?.includes("fullscreen") ?? false;
   const openStudio = model.studioUrl
     ? () => void app.openLink({ url: model.studioUrl ?? "" })
@@ -110,6 +110,7 @@ export function Viewer({ initial, host, theme, onToggleFullscreen }: ViewerProps
               isCompiling={busy}
               colorScheme={theme}
               compact={isNarrow()}
+              title={model.title}
               {...(download && { onDownload: download })}
             />
           </div>

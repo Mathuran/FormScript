@@ -19,7 +19,8 @@ const TOOLS: Array<[string, string]> = [
   ["render", "Pictures of the model from the front, top, right or a corner."],
   ["inspect", "Size, volume, triangle count and whether the mesh is watertight."],
   ["history, diff_versions, revert", "Browse versions, compare them and go back."],
-  ["export", "A one-hour download link for STL, or STEP for build123d models."],
+  ["check_printability", "Finds what would go wrong on a 3D printer, and where."],
+  ["export", "A one-hour download link for 3MF or STL, or STEP for build123d models."],
   ["show_model", "An interactive 3D view with sliders, in apps that show MCP Apps."],
   ["share_model, search_gallery, fork_model", "Share a model, find public ones and copy one."],
 ];
@@ -67,7 +68,9 @@ function Docs() {
         <ul className={list}>
           <li>&ldquo;Make a wall bracket for a 25 mm pipe with two screw holes.&rdquo;</li>
           <li>&ldquo;Show me my bracket and let me adjust it.&rdquo;</li>
-          <li>&ldquo;Make the holes 1 mm bigger and export an STL.&rdquo;</li>
+          <li>
+            &ldquo;Will this print on my Bambu A1 mini? Fix it if not, then export a 3MF.&rdquo;
+          </li>
           <li>&ldquo;Build a filleted enclosure in build123d and give me a STEP file.&rdquo;</li>
         </ul>
       </Section>

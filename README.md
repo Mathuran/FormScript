@@ -157,24 +157,47 @@ registration, Client ID Metadata Documents, refresh tokens and revocation, all s
 Access tokens are JWTs for the `/mcp` audience and must carry the `models` scope, which lets the
 agent read, create, edit and fork any model the user owns. Nothing is shared between users.
 
-| Tool            | What it does                                                        |
-| --------------- | ------------------------------------------------------------------- |
-| `list_models`   | The user's models, newest first                                     |
-| `create_model`  | Creates and compiles a model from one or several files              |
-| `fork_model`    | Copies a model and all its files                                    |
-| `read_file`     | A file with line numbers, the file list and the Customizer values   |
-| `edit_file`     | Replaces text, rewrites, deletes or adds a file, or changes entry   |
-| `set_params`    | Changes Customizer values without touching other code               |
-| `render`        | Pictures from up to four angles                                     |
-| `inspect`       | Bounding box, volume, triangle count, watertightness and parameters |
-| `history`       | Versions with author, message and check result                      |
-| `diff_versions` | Unified diff between two versions                                   |
-| `revert`        | Restores a version as a new version                                 |
-| `export`        | A signed STL download link, valid for an hour                       |
+| Tool                 | What it does                                                                          |
+| -------------------- | ------------------------------------------------------------------------------------- |
+| `list_models`        | The user's models, newest first                                                       |
+| `create_model`       | Creates and compiles a model from one or several files                                |
+| `fork_model`         | Copies a model and all its files                                                      |
+| `read_file`          | A file with line numbers, the file list and the Customizer values                     |
+| `edit_file`          | Replaces text, rewrites, deletes or adds a file, or changes entry                     |
+| `set_params`         | Changes Customizer values without touching other code                                 |
+| `render`             | Pictures from up to four angles                                                       |
+| `inspect`            | Bounding box, volume, triangle count, watertightness and parameters                   |
+| `history`            | Versions with author, message and check result                                        |
+| `diff_versions`      | Unified diff between two versions                                                     |
+| `revert`             | Restores a version as a new version                                                   |
+| `check_printability` | Print problems and where they are: holes, bed fit, overhangs, thin walls, bed contact |
+| `export`             | A signed 3MF, STL or STEP download link, valid for an hour                            |
 
 Every edit makes a version labelled with the client's name ("Claude via MCP"), compiles it on the
 user's kernel and returns diagnostics with line numbers, stats and a preview, so agents rarely need
-a separate render. The Studio sees the edits live. STL exports are kept in R2 (`EXPORTS`).
+a separate render. The Studio sees the edits live. Exports are kept in R2 (`EXPORTS`).
+
+### 3MF export and print checks
+
+3MF ([three-mf.ts](src/lib/three-mf.ts)) is the format slicers open directly; it states its units and
+is several times smaller than STL. It is made from the compiled STL without a second compile: in the
+browser for the Studio's "Download .3MF" button, and on the server for `export` over MCP,
+`GET /api/v1/models/:ref/3mf` and `formscript export --3mf`.
+
+[printability.ts](src/lib/printability.ts) checks a compiled mesh, as oriented, for a filament printer.
+The Studio's Print check panel runs it in a Web Worker and highlights the problem on the model;
+agents get the same report, with coordinates, from `check_printability`.
+
+| Check       | Flags                                                                                                               |
+| ----------- | ------------------------------------------------------------------------------------------------------------------- |
+| Watertight  | Holes, hairline cracks, and parts that meet only along an edge                                                      |
+| Bed fit     | Models that do not fit the printer, after trying every turn on the bed and laying them on a side                    |
+| Overhangs   | Areas leaning out more than 45°, except narrow lips and spans up to 10 mm held at both ends                         |
+| Thin walls  | Walls under 0.8 mm and flat plates under 0.4 mm, measured by rays from about 4,000 points, so tiny ones can slip by |
+| Bed contact | Parts that are tall for the area touching the bed                                                                   |
+
+These are rules of thumb for a 0.4 mm nozzle; a slicer has the last word. Printer sizes are in
+[printers.ts](src/lib/printers.ts).
 
 ### 3D viewer in the chat (MCP App)
 
