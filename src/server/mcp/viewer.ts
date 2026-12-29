@@ -9,6 +9,7 @@ import { drizzle } from "drizzle-orm/d1";
 import * as z from "zod";
 import { cadModels } from "../../db/schema";
 import { readDesign } from "../../lib/design";
+import { JOLT_PATH } from "../../lib/physics/jolt";
 import { parseParameters, updateParameter } from "../../lib/parameters";
 import { VIEWER_URI, WORKSPACE_URI } from "../../lib/viewer";
 import { storeExport } from "../exports";
@@ -63,6 +64,7 @@ async function viewerModel(
         })
       : [],
     joints: design?.joints ?? [],
+    physicsUrl: new URL(JOLT_PATH, base).href,
     problem: problemOf(result),
     studioUrl: isOwner
       ? new URL(`/studio/${model.id}`, base).href
@@ -120,9 +122,10 @@ export function registerViewer(
   findVisible: (ref: string) => Promise<ModelRow | null>,
 ) {
   const origin = new URL(env.BETTER_AUTH_URL).origin;
-  // The views download meshes from signed links on this server, and nothing else. Claude serves
-  // its fonts from assets.claude.ai, which the views load through applyHostFonts.
-  const csp = { connectDomains: [origin], resourceDomains: ["https://assets.claude.ai"] };
+  // The views download meshes from signed links on this server, and load its physics engine as a
+  // script. Claude serves its fonts from assets.claude.ai, which the views load through
+  // applyHostFonts.
+  const csp = { connectDomains: [origin], resourceDomains: [origin, "https://assets.claude.ai"] };
 
   async function library(): Promise<Array<WorkspaceSummary>> {
     const rows = await drizzle(env.DB)

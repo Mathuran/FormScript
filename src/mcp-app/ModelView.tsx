@@ -1,0 +1,47 @@
+import { useState } from "react";
+import { Viewport3D } from "../components/Viewport3D";
+import { TryIt } from "./TryIt";
+import type { ComponentProps } from "react";
+import type { ViewerModel } from "../lib/viewer";
+import type { Theme } from "./host";
+
+interface ModelViewProps extends Omit<
+  ComponentProps<typeof Viewport3D>,
+  "stlBuffer" | "compileMs" | "colorScheme"
+> {
+  stl: ArrayBuffer | null;
+  /** The parts and joints of the mesh on screen, which a slider preview can change. */
+  shape: Pick<ViewerModel, "parts" | "joints" | "physicsUrl">;
+  theme: Theme;
+}
+
+/** The 3D view of a model, which Try it swaps for the same design in simulated physics. */
+export function ModelView({ stl, shape, theme, ...viewport }: ModelViewProps) {
+  const [trying, setTrying] = useState(false);
+  if (trying && stl) {
+    return (
+      <TryIt
+        stl={stl}
+        parts={shape.parts}
+        joints={shape.joints}
+        engineUrl={shape.physicsUrl}
+        theme={theme}
+        onClose={() => setTrying(false)}
+      />
+    );
+  }
+  return (
+    <div className="relative h-full w-full">
+      <Viewport3D stlBuffer={stl} compileMs={null} colorScheme={theme} {...viewport} />
+      {stl && (
+        <button
+          type="button"
+          className="btn bg-surface absolute top-2 right-2 z-30"
+          onClick={() => setTrying(true)}
+        >
+          Try it
+        </button>
+      )}
+    </div>
+  );
+}
