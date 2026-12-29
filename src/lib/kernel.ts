@@ -145,3 +145,52 @@ export function checkFiles(
   if (!(entry in files)) return `The entry file "${entry}" is not one of the files.`;
   return null;
 }
+
+/**
+ * Labels from a model as unique part names, in order: "Box Lid" becomes "box-lid", a second "leg"
+ * becomes "leg-2", and no label becomes "part-1". Names that already fit are unchanged. The
+ * kernel runners in containers/kernel do the same, so names in a STEP file match.
+ */
+export function partNames(labels: ReadonlyArray<string>): Array<string> {
+  const names: Array<string> = [];
+  labels.forEach((label, index) => {
+    const base =
+      label
+        .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .slice(0, 36)
+        .replace(/^-+|-+$/g, "") || `part-${index + 1}`;
+    let name = base;
+    for (let copy = 2; names.includes(name); copy++) name = `${base}-${copy}`;
+    names.push(name);
+  });
+  return names;
+}
+
+const STL_HEADER = 84;
+const STL_TRIANGLE = 50;
+
+/** One part as a binary STL of its own. */
+export function partStl(stl: ArrayBuffer, part: PartInfo): ArrayBuffer {
+  const start = STL_HEADER + part.firstTriangle * STL_TRIANGLE;
+  const out = new Uint8Array(STL_HEADER + part.triangleCount * STL_TRIANGLE);
+  out.set(new Uint8Array(stl, start, part.triangleCount * STL_TRIANGLE), STL_HEADER);
+  new DataView(out.buffer).setUint32(80, part.triangleCount, true);
+  return out.buffer;
+}
+
+/** Joins binary STLs in order. */
+export function joinStls(stls: ReadonlyArray<ArrayBuffer>): ArrayBuffer {
+  const triangles = stls.map((stl) => new DataView(stl).getUint32(80, true));
+  const total = triangles.reduce((sum, count) => sum + count, 0);
+  const out = new Uint8Array(STL_HEADER + total * STL_TRIANGLE);
+  let at = STL_HEADER;
+  stls.forEach((stl, index) => {
+    const length = (triangles[index] ?? 0) * STL_TRIANGLE;
+    out.set(new Uint8Array(stl, STL_HEADER, length), at);
+    at += length;
+  });
+  new DataView(out.buffer).setUint32(80, total, true);
+  return out.buffer;
+}

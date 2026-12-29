@@ -12,6 +12,7 @@ import {
   MAX_IMAGE_SIZE,
   MIN_IMAGE_SIZE,
   VIEW_NAMES,
+  partStl,
 } from "../../lib/kernel";
 import { VISIBILITIES } from "../../lib/sharing";
 import { unifiedDiff } from "../../lib/line-diff";
@@ -22,6 +23,7 @@ import { findReadable, forkReadable, searchGallery, setVisibility, shareUrl } fr
 import { createModel, revert, workspace } from "../workspace";
 import { getHead, getVersion, listVersions, readFiles } from "../workspace/versions";
 import { IDEMPOTENT_WRITE, PUBLISH, READ_ONLY, WRITE } from "./annotations";
+import { registerDesign } from "./design";
 import { registerViewer } from "./viewer";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import type { KernelResult, ViewName } from "../../lib/kernel";
@@ -87,6 +89,7 @@ function describeCompile(result: KernelResult | undefined): Content {
     json({
       compiled: true,
       stats: result.stats,
+      parts: result.parts.map(({ name, stats }) => ({ name, ...stats })),
       warnings: result.diagnostics,
       echo: result.echoes,
       compileMs: result.compileMs,
@@ -467,7 +470,7 @@ export function createFormScriptServer(actor: Actor) {
     {
       title: "Inspect geometry",
       description:
-        "Compiles the current version and returns its bounding box, volume, triangle count, manifold check and parameters, without pictures.",
+        "Compiles the current version and returns its bounding box, volume, triangle count, manifold check and parameters, and the same measurements for each named part, without pictures.",
       inputSchema: z.object({ model_id: anyModel }),
       annotations: READ_ONLY,
     },
@@ -579,7 +582,7 @@ export function createFormScriptServer(actor: Actor) {
     {
       title: "Export a file",
       description:
-        "Compiles the current version and returns a download link, valid for an hour: a binary STL, or a STEP file for build123d models.",
+        "Compiles the current version and returns a download link, valid for an hour: a binary STL, or a STEP file for build123d models. Pass `part` for the STL of one named part; a STEP file always holds every part, by name.",
       annotations: READ_ONLY,
       inputSchema: z.object({
         model_id: anyModel,
@@ -587,9 +590,13 @@ export function createFormScriptServer(actor: Actor) {
           .enum(["stl", "step"])
           .optional()
           .describe("stl (the default) or step. STEP needs a build123d model."),
+        part: z
+          .string()
+          .optional()
+          .describe("One part's name, from inspect. Leave out for the whole model."),
       }),
     },
-    async ({ model_id, format = "stl" }) => {
+    async ({ model_id, format = "stl", part }) => {
       const model = await findVisible(model_id);
       if (!model) return fail(NOT_VISIBLE);
       const compiled = await workspace(model.id).compileHead(model.id, actor.userId, {
@@ -600,16 +607,35 @@ export function createFormScriptServer(actor: Actor) {
       if (!compiled) return fail("This model has no versions yet.");
       if (!compiled.result.ok) return { isError: true, content: describeCompile(compiled.result) };
       if (format === "step") {
+        if (part !== undefined)
+          return fail("STEP files hold every part, by name. Leave out part, or export STL.");
         const step = compiled.result.step;
         if (!step) return fail("STEP export needs a build123d model. OpenSCAD models export STL.");
         const link = await storeExport(step, model.title, compiled.version, "step");
         return { content: [json({ version: compiled.version, format, ...link })] };
       }
-      const link = await storeExport(compiled.result.stl, model.title, compiled.version);
+      const { stl, parts } = compiled.result;
+      if (part !== undefined) {
+        const found = parts.find(({ name }) => name === part);
+        if (!found) {
+          return fail(`No part "${part}". Parts: ${parts.map(({ name }) => name).join(", ")}.`);
+        }
+        const title = `${model.title} ${part}`;
+        const link = await storeExport(partStl(stl, found), title, compiled.version);
+        return { content: [json({ version: compiled.version, part, ...link })] };
+      }
+      const link = await storeExport(stl, model.title, compiled.version);
       return { content: [json({ version: compiled.version, ...link })] };
     },
   );
 
+  registerDesign(server, async (id, change, note) => {
+    if (!(await findModel(id))) return fail(NOT_FOUND);
+    const changes = change(await readFiles(env.DB, id));
+    return typeof changes === "string"
+      ? fail(changes)
+      : describeWrite(await write(id, changes, note));
+  });
   registerViewer(server, actor, findVisible);
 
   return server;

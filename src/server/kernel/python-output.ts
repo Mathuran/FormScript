@@ -1,12 +1,23 @@
+import { MAX_PARTS } from "../../lib/kernel";
 import type { Diagnostic, Point3 } from "../../lib/kernel";
 
+interface Measured {
+  bbox: { min: Point3; max: Point3; size: Point3 };
+  volume: number;
+}
+
+export interface ReportedPart extends Measured {
+  name: string;
+  triangles: number;
+}
+
 export type PythonResult =
-  | {
+  | (Measured & {
       ok: true;
-      bbox: { min: Point3; max: Point3; size: Point3 };
-      volume: number;
+      /** In the order of their triangles. Empty from a kernel image older than named parts. */
+      parts: Array<ReportedPart>;
       echoes: Array<string>;
-    }
+    })
   | { ok: false; diagnostics: Array<Diagnostic>; echoes: Array<string> };
 
 const isNumber = (value: unknown): value is number =>
@@ -28,6 +39,25 @@ function diagnostic(value: unknown): Diagnostic | null {
     ...(typeof file === "string" ? { file } : {}),
     ...(isNumber(line) ? { line } : {}),
   };
+}
+
+function measured(value: Record<string, unknown>): Measured | null {
+  const box = value.bbox;
+  if (typeof box !== "object" || box === null) return null;
+  const corners = box as Record<string, unknown>;
+  const [min, max, size] = [point(corners.min), point(corners.max), point(corners.size)];
+  if (!min || !max || !size || !isNumber(value.volume)) return null;
+  return { bbox: { min, max, size }, volume: value.volume };
+}
+
+function reportedPart(value: unknown): ReportedPart | null {
+  if (typeof value !== "object" || value === null) return null;
+  const part = value as Record<string, unknown>;
+  const size = measured(part);
+  const { name, triangles } = part;
+  if (!size || typeof name !== "string" || !isNumber(triangles)) return null;
+  if (!Number.isInteger(triangles) || triangles < 1) return null;
+  return { ...size, name, triangles };
 }
 
 /**
@@ -60,8 +90,10 @@ export function readPythonResult(json: string): PythonResult | null {
       echoes,
     };
   }
-  const box = result.bbox as Record<string, unknown> | undefined;
-  const [min, max, size] = [point(box?.min), point(box?.max), point(box?.size)];
-  if (!min || !max || !size || !isNumber(result.volume)) return null;
-  return { ok: true, bbox: { min, max, size }, volume: result.volume, echoes };
+  const whole = measured(result);
+  if (!whole) return null;
+  const listed = Array.isArray(result.parts) ? result.parts.map(reportedPart) : [];
+  const parts = listed.filter((part): part is ReportedPart => part !== null);
+  if (parts.length !== listed.length || parts.length > MAX_PARTS) return null;
+  return { ok: true, ...whole, parts, echoes };
 }

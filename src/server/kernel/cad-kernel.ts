@@ -1,7 +1,7 @@
 import { Files, SandboxFileError } from "@cloudflare/sandbox";
 import { DurableObject } from "cloudflare:workers";
 import { geometryFiles } from "../../lib/design";
-import { COMPILE_TIMEOUT_MS, checkFiles } from "../../lib/kernel";
+import { COMPILE_TIMEOUT_MS, checkFiles, joinStls, partNames } from "../../lib/kernel";
 import {
   IDLE_TIMEOUT_MS,
   compileCostMicroUsd,
@@ -9,13 +9,14 @@ import {
   reserveCompute,
   settleCompute,
 } from "./compute-budget";
-import { analyzeStl, parseConsole, readStats } from "./openscad-output";
+import { analyzeStl, listedParts, parseConsole, readStats } from "./openscad-output";
 import { readPythonResult } from "./python-output";
 import type {
   Diagnostic,
   GeometryStats,
   KernelRequest,
   KernelResult,
+  PartInfo,
   RenderedView,
   ViewName,
 } from "../../lib/kernel";
@@ -43,6 +44,50 @@ const refuse = (
   message: string,
 ) => ({ ok: false, reason, message }) satisfies KernelResult;
 
+/** A build that failed because of the source, found here rather than by the compiler. */
+const sourceError = (message: string, log: string, compileMs: number) =>
+  ({
+    ok: false,
+    reason: "source",
+    diagnostics: [{ severity: "error", message }],
+    log,
+    compileMs,
+  }) satisfies KernelResult;
+
+/** The model's stats from its parts. Checked together, two parts that touch can look broken. */
+function combineStats(parts: Array<GeometryStats>): GeometryStats {
+  const extent = (pick: (...values: Array<number>) => number, end: "min" | "max") => ({
+    x: pick(...parts.map((part) => part.boundingBox[end].x)),
+    y: pick(...parts.map((part) => part.boundingBox[end].y)),
+    z: pick(...parts.map((part) => part.boundingBox[end].z)),
+  });
+  const [min, max] = [extent(Math.min, "min"), extent(Math.max, "max")];
+  return {
+    boundingBox: { min, max, size: { x: max.x - min.x, y: max.y - min.y, z: max.z - min.z } },
+    volume: roundVolume(parts.reduce((sum, part) => sum + part.volume, 0)),
+    triangles: parts.reduce((sum, part) => sum + part.triangles, 0),
+    manifold: parts.every((part) => part.manifold),
+  };
+}
+
+const roundVolume = (volume: number) => Math.round(volume * 1000) / 1000;
+
+/** Names the parts and gives each its run of triangles, in order. */
+function layOutParts(parts: Array<{ name: string; stats: GeometryStats }>): Array<PartInfo> {
+  const names = partNames(parts.map((part) => part.name));
+  let firstTriangle = 0;
+  return parts.map(({ stats }, index) => {
+    const part = {
+      name: names[index] ?? `part-${index + 1}`,
+      firstTriangle,
+      triangleCount: stats.triangles,
+      stats,
+    };
+    firstTriangle += stats.triangles;
+    return part;
+  });
+}
+
 class Timeout extends Error {}
 
 /** A model built into a mesh, before any pictures are rendered. */
@@ -52,6 +97,7 @@ type Built =
       stl: ArrayBuffer;
       step?: ArrayBuffer;
       stats: GeometryStats;
+      parts: Array<PartInfo>;
       diagnostics: Array<Diagnostic>;
       echoes: Array<string>;
       compileMs: number;
@@ -200,7 +246,7 @@ export class CadKernel extends DurableObject<Env> {
           ? await this.#buildJscad(container, files, job, request, signal)
           : await this.#buildOpenScad(container, files, job, request, signal);
     if (!built.ok) return built;
-    const { stl, stats, diagnostics, echoes, compileMs, step } = built;
+    const { stl, stats, parts, diagnostics, echoes, compileMs, step } = built;
 
     const views: Array<RenderedView> = [];
     if (request.views.length > 0) {
@@ -234,7 +280,7 @@ export class CadKernel extends DurableObject<Env> {
       stl,
       ...(step ? { step } : {}),
       stats,
-      parts: [{ name: "part-1", firstTriangle: 0, triangleCount: stats.triangles, stats }],
+      parts,
       diagnostics: diagnostics.filter((diagnostic) => diagnostic.severity === "warning"),
       echoes,
       views,
@@ -242,13 +288,53 @@ export class CadKernel extends DurableObject<Env> {
     };
   }
 
-  /** OpenSCAD with the Manifold backend, the same engine as the browser build. */
+  /** Compiles once, or once for each part the entry file lists, joining the results. */
   async #buildOpenScad(
     container: Container,
     files: Files,
     job: string,
     request: KernelRequest,
     signal: AbortSignal,
+  ): Promise<Built> {
+    const listed = listedParts(request.files[request.entry] ?? "");
+    if (typeof listed === "string") return sourceError(listed, "", 0);
+    if (listed.length === 0) return this.#runOpenScad(container, files, job, request, signal);
+
+    const built: Array<Extract<Built, { ok: true }>> = [];
+    for (const part of listed) {
+      const result = await this.#runOpenScad(container, files, job, request, signal, part);
+      if (!result.ok) return result;
+      built.push(result);
+    }
+    const stl = joinStls(built.map((part) => part.stl));
+    // Pictures are rendered from this file, which held only the last part.
+    await files.writeFile(`${job}/out.stl`, new Uint8Array(stl), { user: KERNEL_USER, signal });
+    // Every run prints the same messages, so each is kept once.
+    const diagnostics = new Map(
+      built.flatMap((part) => part.diagnostics).map((item) => [JSON.stringify(item), item]),
+    );
+    return {
+      ok: true,
+      stl,
+      stats: combineStats(built.map((part) => part.stats)),
+      parts: layOutParts(built.map(({ stats }, index) => ({ name: listed[index] ?? "", stats }))),
+      diagnostics: [...diagnostics.values()],
+      echoes: [...new Set(built.flatMap((part) => part.echoes))],
+      compileMs: built.reduce((sum, part) => sum + part.compileMs, 0),
+    };
+  }
+
+  /**
+   * OpenSCAD with the Manifold backend, the same engine as the browser build. With `part`, the
+   * model's `part` variable is set to it.
+   */
+  async #runOpenScad(
+    container: Container,
+    files: Files,
+    job: string,
+    request: KernelRequest,
+    signal: AbortSignal,
+    part?: string,
   ): Promise<Built> {
     const asKernel = { user: KERNEL_USER, signal };
     const startedAt = Date.now();
@@ -262,6 +348,7 @@ export class CadKernel extends DurableObject<Env> {
       "--summary=geometry",
       "--summary=bounding-box",
       "--summary-file=summary.json",
+      ...(part === undefined ? [] : ["-D", `part="${part}"`]),
     ]);
     const compileMs = Date.now() - startedAt;
     const log = run.output.slice(-MAX_LOG_LENGTH);
@@ -281,6 +368,9 @@ export class CadKernel extends DurableObject<Env> {
       if (!hasErrors) {
         diagnostics.push({ severity: "error", message: "The model produced no 3D geometry." });
       }
+      if (part !== undefined) {
+        diagnostics.push({ severity: "error", message: `This happened with part = "${part}".` });
+      }
       return { ok: false, reason: "source", diagnostics, log, compileMs };
     }
 
@@ -292,7 +382,8 @@ export class CadKernel extends DurableObject<Env> {
       return refuse("crashed", "The compiler returned no geometry summary.");
     }
 
-    return { ok: true, stl, stats, diagnostics, echoes, compileMs };
+    const parts = layOutParts([{ name: "", stats }]);
+    return { ok: true, stl, stats, parts, diagnostics, echoes, compileMs };
   }
 
   /** build123d in Python: an exact B-rep solid, meshed to STL and also written as STEP. */
@@ -303,7 +394,6 @@ export class CadKernel extends DurableObject<Env> {
     request: KernelRequest,
     signal: AbortSignal,
   ): Promise<Built> {
-    const asKernel = { user: KERNEL_USER, signal };
     const startedAt = Date.now();
     const run = await this.#exec(container, job, signal, [
       "/opt/build123d/bin/python",
@@ -321,42 +411,56 @@ export class CadKernel extends DurableObject<Env> {
         `Python was stopped (exit code ${run.exitCode}), most likely out of memory. Try a simpler model.`,
       );
     }
+    return this.#readRunnerResult(files, job, signal, log, compileMs);
+  }
+
+  /** Reads what run_build123d.py or run_jscad.cjs left in the job folder. */
+  async #readRunnerResult(
+    files: Files,
+    job: string,
+    signal: AbortSignal,
+    log: string,
+    compileMs: number,
+  ): Promise<Built> {
+    const asKernel = { user: KERNEL_USER, signal };
     const report = await readOptional(files, `${job}/result.json`, asKernel);
     const result = report ? readPythonResult(new TextDecoder().decode(report)) : null;
-    if (!result) {
-      return {
-        ok: false,
-        reason: "source",
-        diagnostics: [{ severity: "error", message: "The build stopped without a result." }],
-        log,
-        compileMs,
-      };
-    }
+    if (!result) return sourceError("The build stopped without a result.", log, compileMs);
     if (!result.ok) {
       return { ok: false, reason: "source", diagnostics: result.diagnostics, log, compileMs };
     }
     const stl = await readOptional(files, `${job}/out.stl`, asKernel);
     const step = await readOptional(files, `${job}/out.step`, asKernel);
     if (!stl || stl.byteLength <= 84) {
-      return {
-        ok: false,
-        reason: "source",
-        diagnostics: [{ severity: "error", message: "The model produced no 3D geometry." }],
-        log,
-        compileMs,
-      };
+      return sourceError("The model produced no 3D geometry.", log, compileMs);
     }
-    const mesh = analyzeStl(stl);
+
+    const total = analyzeStl(stl).triangles;
+    const reported =
+      result.parts.length > 0 ? result.parts : [{ ...result, name: "", triangles: total }];
+    if (reported.reduce((sum, part) => sum + part.triangles, 0) !== total) {
+      return sourceError("The build's parts do not match its mesh.", log, compileMs);
+    }
+    let first = 0;
+    const parts = layOutParts(
+      reported.map(({ name, bbox, volume, triangles }) => {
+        const { manifold } = analyzeStl(stl, first, triangles);
+        first += triangles;
+        const stats = { boundingBox: bbox, volume: roundVolume(volume), triangles, manifold };
+        return { name, stats };
+      }),
+    );
     return {
       ok: true,
       stl,
       ...(step ? { step } : {}),
       stats: {
         boundingBox: result.bbox,
-        volume: Math.round(result.volume * 1000) / 1000,
-        triangles: mesh.triangles,
-        manifold: mesh.manifold,
+        volume: roundVolume(result.volume),
+        triangles: total,
+        manifold: parts.every((part) => part.stats.manifold),
       },
+      parts,
       diagnostics: [],
       echoes: result.echoes,
       compileMs,
@@ -375,7 +479,6 @@ export class CadKernel extends DurableObject<Env> {
     request: KernelRequest,
     signal: AbortSignal,
   ): Promise<Built> {
-    const asKernel = { user: KERNEL_USER, signal };
     const startedAt = Date.now();
     const run = await this.#exec(container, job, signal, [
       "/usr/local/bin/node",
@@ -396,45 +499,7 @@ export class CadKernel extends DurableObject<Env> {
         `Node was stopped (exit code ${run.exitCode}), most likely out of memory. Try a simpler model.`,
       );
     }
-    // run_jscad.cjs writes the same result.json as the build123d runner.
-    const report = await readOptional(files, `${job}/result.json`, asKernel);
-    const result = report ? readPythonResult(new TextDecoder().decode(report)) : null;
-    if (!result) {
-      return {
-        ok: false,
-        reason: "source",
-        diagnostics: [{ severity: "error", message: "The build stopped without a result." }],
-        log,
-        compileMs,
-      };
-    }
-    if (!result.ok) {
-      return { ok: false, reason: "source", diagnostics: result.diagnostics, log, compileMs };
-    }
-    const stl = await readOptional(files, `${job}/out.stl`, asKernel);
-    if (!stl || stl.byteLength <= 84) {
-      return {
-        ok: false,
-        reason: "source",
-        diagnostics: [{ severity: "error", message: "The model produced no 3D geometry." }],
-        log,
-        compileMs,
-      };
-    }
-    const mesh = analyzeStl(stl);
-    return {
-      ok: true,
-      stl,
-      stats: {
-        boundingBox: result.bbox,
-        volume: Math.round(result.volume * 1000) / 1000,
-        triangles: mesh.triangles,
-        manifold: mesh.manifold,
-      },
-      diagnostics: [],
-      echoes: result.echoes,
-      compileMs,
-    };
+    return this.#readRunnerResult(files, job, signal, log, compileMs);
   }
 
   /** Runs a command as the kernel user. Its stdout and stderr come back interleaved, as printed. */

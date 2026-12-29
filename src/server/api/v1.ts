@@ -101,6 +101,7 @@ function compileJson(result: KernelResult | undefined) {
     return {
       ok: true,
       stats: result.stats,
+      parts: result.parts,
       warnings: result.diagnostics,
       echo: result.echoes,
       compileMs: result.compileMs,

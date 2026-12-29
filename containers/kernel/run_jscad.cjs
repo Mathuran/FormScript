@@ -4,11 +4,13 @@
  *
  * Usage: node run_jscad.cjs <entry file>, run inside the job folder. Writes out.stl and
  * result.json there. The model is a CommonJS module whose `main` (or the module itself, if it
- * exports a function) returns a solid or an array of solids. Other files of the model can be
- * required by relative path, and `require("@jscad/modeling")` gives the library.
+ * exports a function) returns a solid, an array of solids, or named parts such as
+ * { base: solid, lid: [solid, solid] }. Other files of the model can be required by relative
+ * path, and `require("@jscad/modeling")` gives the library.
  *
  * result.json matches run_build123d.py's:
- * {"ok": bool, "diagnostics": [...], "echoes": [...], "bbox": {...}, "volume": n}
+ * {"ok": bool, "diagnostics": [...], "echoes": [...], "bbox": {...}, "volume": n,
+ * "parts": [{"name": string, "triangles": n, "bbox": {...}, "volume": n}, ...]}
  *
  * The browser builds the same contract in src/lib/jscad.ts. Keep the two in step.
  */
@@ -19,6 +21,8 @@ const Module = require("node:module");
 
 const JOB = process.cwd();
 const ENTRY = process.argv[2] ?? "main.js";
+/** MAX_PARTS in src/lib/kernel.ts. */
+const MAX_PARTS = 12;
 /** Where the Dockerfile installs the pinned library. JSCAD_HOME overrides it for local runs. */
 const MODELING_PATH = require.resolve(
   path.join(process.env.JSCAD_HOME ?? "/opt/jscad", "node_modules", "@jscad", "modeling"),
@@ -77,6 +81,40 @@ function collectSolids(value, into, depth = 0) {
   else if (modeling.geometries.geom3.isA(value)) into.push(value);
 }
 
+/** Keys as unique part names. Keep in step with partNames in src/lib/kernel.ts. */
+function partNames(labels) {
+  const names = [];
+  labels.forEach((label, index) => {
+    const base =
+      label
+        .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .slice(0, 36)
+        .replace(/^-+|-+$/g, "") || `part-${index + 1}`;
+    let name = base;
+    for (let copy = 2; names.includes(name); copy++) name = `${base}-${copy}`;
+    names.push(name);
+  });
+  return names;
+}
+
+/** What main() returned as [label, solids] pairs. An array or a single solid is one part. */
+function collectParts(value) {
+  const named =
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    !modeling.geometries.geom3.isA(value) &&
+    !modeling.geometries.geom2.isA(value) &&
+    !modeling.geometries.path2.isA(value);
+  return (named ? Object.entries(value) : [["", value]]).map(([label, item]) => {
+    const solids = [];
+    collectSolids(item, solids);
+    return [label, solids];
+  });
+}
+
 /** Binary STL. Snapping and triangulating first fills in T-junctions left by booleans. */
 function toStl(solids) {
   const triangles = [];
@@ -122,7 +160,7 @@ function defaultParameters(exported) {
 }
 
 async function build() {
-  let solids = [];
+  let parts = [];
   try {
     const exported = require(path.resolve(JOB, ENTRY));
     const main = typeof exported === "function" ? exported : exported?.main;
@@ -132,22 +170,37 @@ async function build() {
         ENTRY,
       );
     }
-    collectSolids(await main(defaultParameters(exported)), solids);
+    parts = collectParts(await main(defaultParameters(exported)));
   } catch (error) {
     const { file, line } = where(error);
     const message =
       error instanceof Error ? `${error.name}: ${error.message}` : `Error: ${String(error)}`;
     return fail(message.split("\n")[0], file, line);
   }
+  const solids = parts.flatMap(([, own]) => own);
   if (solids.length === 0) {
     return fail(
-      "main() returned no 3D shapes. Return a solid, or an array of solids; extrude 2D shapes first.",
+      "main() returned no 3D shapes. Return a solid, an array of solids, or named parts such as { base, lid }; extrude 2D shapes first.",
+    );
+  }
+  const empty = parts.find(([, own]) => own.length === 0);
+  if (empty) return fail(`The part "${empty[0]}" has no 3D shape. Extrude 2D shapes first.`);
+  if (parts.length > MAX_PARTS) {
+    return fail(
+      `The model has ${parts.length} parts, and the limit is ${MAX_PARTS}. Put some of them in one part, as an array.`,
     );
   }
 
   let stl;
+  let triangles;
   try {
-    stl = toStl(solids);
+    const meshes = parts.map(([, own]) => toStl(own));
+    triangles = meshes.map((mesh) => mesh.readUInt32LE(80));
+    stl = Buffer.concat([Buffer.alloc(84), ...meshes.map((mesh) => mesh.subarray(84))]);
+    stl.writeUInt32LE(
+      triangles.reduce((sum, count) => sum + count, 0),
+      80,
+    );
   } catch (error) {
     return fail(
       `Could not mesh the part: ${error instanceof Error ? error.message : String(error)}`,
@@ -156,23 +209,26 @@ async function build() {
   if (stl.length <= 84) return fail("The model produced no 3D geometry.");
   fs.writeFileSync(path.join(JOB, "out.stl"), stl);
 
-  const [min, max] = modeling.measurements.measureAggregateBoundingBox(solids);
   const point = (vector) => ({ x: vector[0], y: vector[1], z: vector[2] });
-  const volumes = modeling.measurements.measureVolume(...solids);
-  const volume = (Array.isArray(volumes) ? volumes : [volumes]).reduce(
-    (sum, part) => sum + part,
-    0,
-  );
+  const measure = (own) => {
+    const [min, max] = modeling.measurements.measureAggregateBoundingBox(own);
+    const size = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
+    return {
+      bbox: { min: point(min), max: point(max), size: point(size) },
+      volume: own.reduce((sum, solid) => sum + modeling.measurements.measureVolume(solid), 0),
+    };
+  };
+  const names = partNames(parts.map(([label]) => label));
   finish({
     ok: true,
     diagnostics: [],
-    bbox: {
-      min: point(min),
-      max: point(max),
-      size: point([max[0] - min[0], max[1] - min[1], max[2] - min[2]]),
-    },
-    volume,
+    ...measure(solids),
     solids: solids.length,
+    parts: parts.map(([, own], index) => ({
+      name: names[index],
+      triangles: triangles[index],
+      ...measure(own),
+    })),
   });
 }
 
