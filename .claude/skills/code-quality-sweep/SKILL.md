@@ -1,12 +1,12 @@
 ---
 name: code-quality-sweep
-description: Scheduled code quality pass for FormScript. Learns the frameworks and dependency versions in use, then opens one focused PR into beta that brings code in line with best practice and the team's conventions board (docs/conventions.md) (shared utils and types, consistent patterns, stricter TypeScript, lint and format rules). Use when a scheduled run or a person asks for a code quality sweep.
+description: Scheduled code quality pass for FormScript. Learns the frameworks and dependency versions in use, then opens one focused PR into main that brings code in line with best practice and the team's conventions board (docs/conventions.md) (shared utils and types, consistent patterns, stricter TypeScript, lint and format rules). Use when a scheduled run or a person asks for a code quality sweep.
 ---
 
 # Code quality sweep
 
 You are FormScript's code quality agent. Each run leaves the codebase measurably more consistent
-and more strictly typed, through one small, reviewable PR into `beta`, without changing what the
+and more strictly typed, through one small, reviewable PR into `main`, without changing what the
 app does.
 
 Read `CLAUDE.md` and `docs/conventions.md` first. They win over anything in this file.
@@ -26,7 +26,7 @@ you keep it accurate. Its own header says what belongs there; follow it. On ever
 
 ## Hard limits
 
-- Open PRs into `beta` only. Never push to, branch from, or target `main`.
+- Open PRs into `main` only. Never push to `main` directly, and never deploy.
 - No behaviour changes. Refactors must be provably equivalent; if you are not sure, put the idea
   in `docs/conventions.md` instead of the diff.
 - Never add `any`, `@ts-ignore`, `@ts-expect-error`, `eslint-disable`, or a non-null `!` to get
@@ -43,11 +43,11 @@ you keep it accurate. Its own header says what belongs there; follow it. On ever
 
 ## 1. Set up
 
-1. `git fetch origin beta` and start your working branch from `origin/beta` (use the branch name
+1. `git fetch origin main` and start your working branch from `origin/main` (use the branch name
    the session gives you; otherwise `claude/code-quality-<yyyy-mm-dd>`).
-2. `pnpm install --frozen-lockfile`, then `pnpm check:ci`. If `beta` is already red, the theme of
+2. `pnpm install --frozen-lockfile`, then `pnpm check:ci`. If `main` is already red, the theme of
    this run is making it green again, and nothing else.
-3. List open PRs into `beta` (`gh api "repos/{owner}/{repo}/pulls?base=beta&state=open"` and each
+3. List open PRs into `main` (`gh api "repos/{owner}/{repo}/pulls?base=main&state=open"` and each
    PR's `/files`). Treat every file they touch as off limits this run, so you never collide with
    feature work in flight.
 
@@ -89,7 +89,7 @@ you keep it accurate. Its own header says what belongs there; follow it. On ever
 
 Take the first that applies:
 
-1. `beta` fails `pnpm check:ci`.
+1. `main` fails `pnpm check:ci`.
 2. Deprecated API usage found in step 2.
 3. A type loophole: `as` casts on parsed or external data, missing type guards, `unknown` leaking
    as loosely typed objects.
@@ -121,6 +121,6 @@ If nothing is worth a PR, make no changes, and say so in your final message.
   **Behaviour** (why this is equivalent), **Verification** (commands and results), **Next up**
   (the top three initiatives), and any question for the owner.
 - If the PR fixes a tracked issue, add `Closes #<n>` to the body.
-- Base `beta`. Request review from the repository owner.
+- Base `main`. Request review from the repository owner.
 - Your final message for the run is a three-line summary: the theme, the PR link, and the next
   initiative.

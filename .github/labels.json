@@ -12,12 +12,12 @@
   {
     "name": "stage: in progress",
     "color": "fbca04",
-    "description": "Someone (or an agent) is building it on a branch off beta."
+    "description": "Someone (or an agent) is building it on a branch off main."
   },
   {
     "name": "stage: testing",
     "color": "d93f0b",
-    "description": "Implemented with a PR open into beta. Needs its test plan run and a review."
+    "description": "Implemented with a PR open into main. Needs its test plan run and a review."
   },
   {
     "name": "type: idea",

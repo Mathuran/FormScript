@@ -1,23 +1,23 @@
 # Project management
 
 FormScript tracks its work in GitHub Issues. Every item moves through the same stages, from a loose
-idea to a tested change merged into `beta`.
+idea to a tested change merged into `main`.
 
 ## The flow
 
 ```
 Idea ──► Ready ──► In progress ──► Testing ──► Done
          (feature,    (branch off     (PR open     (merged into
-          then tasks)  beta)           into beta)   beta, closed)
+          then tasks)  main)           into main)   main, closed)
 ```
 
 | Stage       | Label                | What it means                                         | Who moves it                   |
 | ----------- | -------------------- | ----------------------------------------------------- | ------------------------------ |
 | Idea        | `stage: idea`        | Captured, not committed to. May never be built.       | Whoever files it               |
 | Ready       | `stage: ready`       | Has an outcome, acceptance criteria and a test plan.  | Whoever shapes it              |
-| In progress | `stage: in progress` | Being built on a branch off `beta`.                   | Automatic for a draft PR       |
+| In progress | `stage: in progress` | Being built on a branch off `main`.                   | Automatic for a draft PR       |
 | Testing     | `stage: testing`     | A PR is open and ready for review. Run its test plan. | Automatic when the PR is ready |
-| Done        | closed               | Merged into `beta`.                                   | Automatic when the PR merges   |
+| Done        | closed               | Merged into `main`.                                   | Automatic when the PR merges   |
 
 An item has exactly one `stage:` label while it is open. `blocked` and `paused` sit beside the stage
 label to explain why something is not moving. Say what it is waiting on in a comment.
@@ -46,10 +46,10 @@ Put `Closes #12` in the PR description, as the PR template prompts. The
 
 - a draft PR moves it to **In progress**,
 - a PR that is ready for review moves it to **Testing**,
-- merging into `beta` closes it with a comment pointing at the PR.
+- merging into `main` closes it and clears its stage label.
 
-GitHub only closes linked issues for merges into the default branch, which is `main`. The workflow
-does this for `beta` instead, so `main` stays frozen.
+GitHub also closes linked issues itself on a merge into `main`, the default branch. If the workflow
+gets there first, it leaves a comment pointing at the PR.
 
 ## Views
 

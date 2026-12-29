@@ -2,15 +2,14 @@
 # A PR links an issue with "Closes #12", "Fixes #12" or "Resolves #12" in its description.
 #   draft PR opened            -> stage: in progress
 #   PR ready for review        -> stage: testing
-#   PR merged into beta        -> issue closed, stage labels removed
-# GitHub only auto-closes issues for merges into the default branch (main), so this
-# workflow closes them for merges into beta. It runs on pull_request events, which use
-# the workflow file from the PR's own branch, so it works without touching main.
+#   PR merged into main        -> issue closed, stage labels removed
+# GitHub also closes linked issues itself on a merge into main, the default branch. This
+# workflow clears their stage labels, and closes with a comment any that are still open.
 name: Board
 
 on:
   pull_request:
-    branches: [beta]
+    branches: [main]
     types: [opened, reopened, edited, ready_for_review, converted_to_draft, closed]
 
 permissions:
