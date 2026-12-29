@@ -18,6 +18,10 @@ const TOOLS: Array<[string, string]> = [
   ["set_params", "Sets slider values without touching the code."],
   ["render", "Pictures of the model from the front, top, right or a corner."],
   ["inspect", "Size, volume, triangle count and whether the mesh is watertight."],
+  [
+    "measure",
+    "Hole diameters and depths, spacing, wall thickness and other distances, in millimetres.",
+  ],
   ["stress_test", "Estimates how far a part bends under a load and how close it is to breaking."],
   ["history, diff_versions, revert", "Browse versions, compare them and go back."],
   ["check_printability", "Finds what would go wrong on a 3D printer, and where."],

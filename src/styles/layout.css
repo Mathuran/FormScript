@@ -58,6 +58,11 @@
         "prompt";
     }
 
+    /* Measuring needs to see and tap the model, so it borrows room from the inspector. */
+    .studio:has(.measure-panel) {
+      grid-template-rows: auto minmax(0, 5fr) minmax(0, 1fr) auto;
+    }
+
     .studio-prompt {
       border-top: var(--bp-border);
       border-bottom: 0;
