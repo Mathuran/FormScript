@@ -145,6 +145,19 @@ loads an agent's edit straight away; otherwise it offers to load it.
 The Studio's History panel lists versions and restores any of them as a new version, so nothing is
 lost. Titles and prompt history are not versioned.
 
+### Measuring
+
+[src/lib/measure](src/lib/measure/index.ts) reads dimensions off the compiled mesh, so it works the
+same for every kernel. It groups triangles into flat faces, then follows faces that lie on one
+circle to find holes, posts and rounded corners. The `measure` tool and the Studio's Measure button
+use the same code, so an agent and a person see the same numbers.
+
+- **Diameters** are the size the code asked for. A round hole in a mesh is really a polygon, so
+  `measure` also gives the largest pin that fits.
+- **Thickness** is read along a straight line through the model, as each stretch of material and gap.
+- **Not found:** cones, balls, threads and slots as such. A slot shows as two arcs and two faces.
+  Curves with fewer than eight sides count as flat faces.
+
 ### Agents over MCP
 
 `/mcp` is a remote MCP server (Streamable HTTP) for Claude, ChatGPT, Gemini, Cursor and any other
@@ -157,24 +170,58 @@ registration, Client ID Metadata Documents, refresh tokens and revocation, all s
 Access tokens are JWTs for the `/mcp` audience and must carry the `models` scope, which lets the
 agent read, create, edit and fork any model the user owns. Nothing is shared between users.
 
-| Tool            | What it does                                                        |
-| --------------- | ------------------------------------------------------------------- |
-| `list_models`   | The user's models, newest first                                     |
-| `create_model`  | Creates and compiles a model from one or several files              |
-| `fork_model`    | Copies a model and all its files                                    |
-| `read_file`     | A file with line numbers, the file list and the Customizer values   |
-| `edit_file`     | Replaces text, rewrites, deletes or adds a file, or changes entry   |
-| `set_params`    | Changes Customizer values without touching other code               |
-| `render`        | Pictures from up to four angles                                     |
-| `inspect`       | Bounding box, volume, triangle count, watertightness and parameters |
-| `history`       | Versions with author, message and check result                      |
-| `diff_versions` | Unified diff between two versions                                   |
-| `revert`        | Restores a version as a new version                                 |
-| `export`        | A signed STL download link, valid for an hour                       |
+| Tool                 | What it does                                                                          |
+| -------------------- | ------------------------------------------------------------------------------------- |
+| `list_models`        | The user's models, newest first                                                       |
+| `create_model`       | Creates and compiles a model from one or several files                                |
+| `fork_model`         | Copies a model and all its files                                                      |
+| `read_file`          | A file with line numbers, the file list and the Customizer values                     |
+| `edit_file`          | Replaces text, rewrites, deletes or adds a file, or changes entry                     |
+| `set_params`         | Changes Customizer values without touching other code                                 |
+| `render`             | Pictures from up to four angles                                                       |
+| `inspect`            | Bounding box, volume, triangle count, watertightness and parameters                   |
+| `measure`            | Hole sizes, spacing, wall thickness, flat faces and separate bodies                   |
+| `history`            | Versions with author, message and check result                                        |
+| `diff_versions`      | Unified diff between two versions                                                     |
+| `revert`             | Restores a version as a new version                                                   |
+| `stress_test`        | How far a part bends, peak stress and a safety factor                                 |
+| `check_printability` | Print problems and where they are: holes, bed fit, overhangs, thin walls, bed contact |
+| `export`             | A signed 3MF, STL or STEP download link, valid for an hour                            |
 
 Every edit makes a version labelled with the client's name ("Claude via MCP"), compiles it on the
 user's kernel and returns diagnostics with line numbers, stats and a preview, so agents rarely need
-a separate render. The Studio sees the edits live. STL exports are kept in R2 (`EXPORTS`).
+a separate render. The Studio sees the edits live. Exports are kept in R2 (`EXPORTS`).
+
+### 3MF export and print checks
+
+3MF ([three-mf.ts](src/lib/three-mf.ts)) is the format slicers open directly; it states its units and
+is several times smaller than STL. It is made from the compiled STL without a second compile: in the
+browser for the Studio's "Download .3MF" button, and on the server for `export` over MCP,
+`GET /api/v1/models/:ref/3mf` and `formscript export --3mf`.
+
+[printability.ts](src/lib/printability.ts) checks a compiled mesh, as oriented, for a filament printer.
+The Studio's Print check panel runs it in a Web Worker and highlights the problem on the model;
+agents get the same report, with coordinates, from `check_printability`.
+
+| Check       | Flags                                                                                                               |
+| ----------- | ------------------------------------------------------------------------------------------------------------------- |
+| Watertight  | Holes, hairline cracks, and parts that meet only along an edge                                                      |
+| Bed fit     | Models that do not fit the printer, after trying every turn on the bed and laying them on a side                    |
+| Overhangs   | Areas leaning out more than 45°, except narrow lips and spans up to 10 mm held at both ends                         |
+| Thin walls  | Walls under 0.8 mm and flat plates under 0.4 mm, measured by rays from about 4,000 points, so tiny ones can slip by |
+| Bed contact | Parts that are tall for the area touching the bed                                                                   |
+
+These are rules of thumb for a 0.4 mm nozzle; a slicer has the last word. Printer sizes are in
+[printers.ts](src/lib/printers.ts).
+
+Each version compiles once. The result is kept in the same bucket under `compiled/`, so inspecting,
+exporting or showing an unchanged model reuses it, and pictures are rendered from the stored mesh. A
+change to the kernel image makes new results. Raise `COMPILER_REVISION` in
+`src/server/kernel/cache.ts` when a change to the compile code itself would change them.
+
+Edits never silently overwrite each other. Text replacements and slider values are applied to the
+newest source, and replacing or deleting a whole file names the version it was read at and is
+refused if a newer one exists.
 
 ### 3D viewer in the chat (MCP App)
 
@@ -351,6 +398,26 @@ OpenSCAD; there is no STEP. The Studio's AI prompt still writes OpenSCAD, so JSC
 build123d ones, are edited by agents or the CLI, which picks JSCAD for a folder of `.js` files with
 no `.scad` or `.py` files. The dashboard has a "New JSCAD model" starter.
 
+### Stress tests
+
+`stress_test` holds a part in one place, pushes on it in another and estimates how far it bends,
+where stress peaks and how close it is to breaking.
+[run_stress.py](containers/kernel/run_stress.py) runs in the kernel container on the part's mesh, so
+it works for all three kernels, and counts against the same budget and time limit as a compile. It
+fills the part with up to about 100,000 small bricks, solves them as a linear elastic solid with SciPy, and
+reads stress on the part's real surface.
+
+- It solves twice, the second time with bigger bricks. If peak stress is still rising, as at a sharp
+  inside corner, the result says so.
+- Walls thinner than one and a half bricks are refused with the thickness needed, not solved.
+- Material values and their data sheets are in [materials.ts](src/lib/materials.ts). Printed plastics
+  are weaker across their layers, so the layer direction matters.
+- Joints, impacts, tipping, infill and the part's own weight are left out, and every result says so.
+
+Its answers are checked against hand calculations in
+[test_stress.py](containers/kernel/test_stress.py), which needs only NumPy, SciPy and Pillow:
+`python containers/kernel/test_stress.py`.
+
 ### On phones
 
 The site fits a phone: the signed-in header folds Settings, high contrast and sign out into a Menu,
@@ -486,7 +553,9 @@ Use `pnpm run deploy`, not `pnpm deploy`, which is a different built-in pnpm com
 `FORMSCRIPT_DEPLOY_SUBMITTED=yes` is set for that command. Use `pnpm deploy:beta` for everything else.
 
 To deploy your own copy, create a D1 database, put its id in `wrangler.jsonc`, create the R2
-bucket with `wrangler r2 bucket create formscript-exports`, set the three
+bucket with `wrangler r2 bucket create formscript-exports`, clear out old compiles with
+`wrangler r2 bucket lifecycle add formscript-exports old-compiles compiled/ --expire-days 30`
+(they are made again when needed), set the three
 variables with `wrangler secret put` (using your deployed URL), run the remote migrations, then
 deploy. Server compiles need the Workers Paid plan, which includes Containers, and Docker on the
 machine that deploys, to build the image.

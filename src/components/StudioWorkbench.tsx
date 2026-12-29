@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useAiCad } from "../hooks/useAiCad";
 import { useModelLive } from "../hooks/useModelLive";
 import { useOpenScadCompiler } from "../hooks/useOpenScadCompiler";
+import { useSelections } from "../hooks/useSelections";
 import { useServerCompiler } from "../hooks/useServerCompiler";
 import { LANGUAGE_INFO, compilesInBrowser } from "../lib/kernel";
 import { parseParameters, updateParameter } from "../lib/parameters";
@@ -20,13 +21,13 @@ import { AppHeader, headerButtonClass } from "./AppHeader";
 import { DiscardDialog } from "./DiscardDialog";
 import { VersionHistory } from "./VersionHistory";
 import { ParameterSliders } from "./ParameterSliders";
+import { PrintCheck } from "./PrintCheck";
 import { PromptBar } from "./PromptBar";
 import { ServerCheckAlert, ServerCheckStatus } from "./ServerCheck";
 import { ShareSettings } from "./ShareSettings";
 import { useErrorToast } from "./toast";
 import { Viewport3D } from "./Viewport3D";
 import type { KernelLanguage } from "../lib/kernel";
-import type { ModelSelection } from "../lib/selection";
 import type { License, Visibility } from "../lib/sharing";
 import type { GeneratedModel } from "../server/ai-cad";
 import type { LiveMessage, ModelCheck, VersionSummary } from "../lib/workspace";
@@ -34,7 +35,7 @@ import type { NewSelection } from "./Viewport3D";
 
 const SLIDER_DEBOUNCE_MS = 150;
 
-const NO_SELECTIONS: Array<ModelSelection> = [];
+const NO_TRIANGLES: ReadonlyArray<number> = [];
 
 export interface WorkbenchModel {
   /** Absent until the model is first saved. */
@@ -90,9 +91,10 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
   const pendingPromptRef = useRef("");
   /** The model as it was before the latest prompt, so the user can go back. */
   const [beforePrompt, setBeforePrompt] = useState<Omit<WorkbenchModel, "id"> | null>(null);
-  /** The marked parts, with the compiled model they were marked on: they fit no other. */
-  const [marked, setMarked] = useState({ on: stlBuffer, selections: NO_SELECTIONS });
-  const selections = marked.on === stlBuffer ? marked.selections : NO_SELECTIONS;
+  const marks = useSelections(stlBuffer);
+  const { selections } = marks;
+  /** What the print check points out, with the compiled model it was found on. */
+  const [flagged, setFlagged] = useState({ on: stlBuffer, triangleIds: NO_TRIANGLES });
   const promptInputRef = useRef<HTMLTextAreaElement>(null);
   const navigate = useNavigate();
   const showError = useErrorToast();
@@ -103,6 +105,8 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
   /** The newest version this tab has seen, so older or repeated news is ignored. */
   const knownVersionRef = useRef(model.version?.number ?? 0);
   const [knownVersion, setKnownVersion] = useState(knownVersionRef.current);
+  /** The version the code on screen builds on. A save is refused if the model has moved past it. */
+  const baseVersionRef = useRef(knownVersionRef.current);
   function markKnown(number: number) {
     knownVersionRef.current = number;
     setKnownVersion(number);
@@ -133,12 +137,20 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
     const snapshot = { title: title.trim(), scadCode: code, language, promptHistory };
     try {
       const result = await saveModel({
-        data: { ...(id === undefined ? {} : { id }), ...snapshot },
+        data: {
+          ...(id === undefined ? {} : { id, baseVersion: baseVersionRef.current }),
+          ...snapshot,
+        },
       });
       if (!result.ok) showError(result.error);
       else if (id === undefined) await openModel(result.id, true);
       else {
         setSaved({ id, ...snapshot });
+        baseVersionRef.current = result.version;
+        // News of this save may have come first, looking like someone else's.
+        setIncoming((current) =>
+          current && current.version.number <= result.version ? null : current,
+        );
         if (result.version > knownVersionRef.current) {
           markKnown(result.version);
           // The server compiles the new version; its result arrives on the live channel.
@@ -192,22 +204,30 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
     setServerCheck(version.check ?? { status: "checking" });
     // This tab's own save, or a change that leaves the code as it is on screen.
     if (entrySource === code) {
+      baseVersionRef.current = version.number;
       setSaved((current) => ({ ...current, scadCode: entrySource }));
       return;
     }
     if (hasUnsavedChanges || isBusy) setIncoming({ version, entrySource });
-    else loadVersion(entrySource);
+    else loadVersion(version.number, entrySource);
   }
 
   /** Replaces the code on screen with a saved version's, discarding unsaved changes. */
-  function loadVersion(entrySource: string) {
+  function loadVersion(number: number, entrySource: string) {
+    baseVersionRef.current = number;
     clearTimeout(debounceRef.current);
     setCode(entrySource);
     setSaved((current) => ({ ...current, title: title.trim(), scadCode: entrySource }));
     setBeforePrompt(null);
-    setMarked({ on: null, selections: NO_SELECTIONS });
+    marks.clear();
     setIncoming(null);
     void compile(entrySource);
+  }
+
+  /** Keeps the code on screen, to be saved over a version the user has been told about. */
+  function keepMine(number: number) {
+    baseVersionRef.current = number;
+    setIncoming(null);
   }
 
   async function restore(number: number) {
@@ -261,7 +281,7 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
   function changeParameter(name: string, value: number) {
     const nextCode = updateParameter(code, language, name, value);
     setCode(nextCode);
-    setMarked({ on: null, selections: NO_SELECTIONS });
+    marks.clear();
     clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => void compile(nextCode), SLIDER_DEBOUNCE_MS);
   }
@@ -300,16 +320,12 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
   }
 
   function addSelection(selection: NewSelection) {
-    const used = new Set(selections.map(({ id: usedId }) => usedId));
-    let next = 1;
-    while (used.has(next)) next++;
-    setMarked({ on: stlBuffer, selections: [...selections, { ...selection, id: next }] });
+    marks.add(selection);
     promptInputRef.current?.focus();
   }
 
   function removeSelection(selectionId: number) {
-    const rest = selections.filter((selection) => selection.id !== selectionId);
-    setMarked({ on: stlBuffer, selections: rest });
+    marks.remove(selectionId);
     promptInputRef.current?.focus();
   }
 
@@ -383,12 +399,16 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
           <button
             type="button"
             className="btn"
-            onClick={() => loadVersion(incoming.entrySource)}
+            onClick={() => loadVersion(incoming.version.number, incoming.entrySource)}
             disabled={isBusy}
           >
             Load it and discard my changes
           </button>
-          <button type="button" className="link text-sm" onClick={() => setIncoming(null)}>
+          <button
+            type="button"
+            className="link text-sm"
+            onClick={() => keepMine(incoming.version.number)}
+          >
             Keep mine
           </button>
         </div>
@@ -435,6 +455,8 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
             stlBuffer={stlBuffer}
             compileMs={compileMs}
             isCompiling={isCompiling}
+            title={title}
+            highlight={flagged.on === stlBuffer ? flagged.triangleIds : NO_TRIANGLES}
             {...(hasPrompt && {
               selecting: {
                 selections,
@@ -474,6 +496,10 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
             />
           </div>
         </details>
+        <PrintCheck
+          stlBuffer={stlBuffer}
+          onPointOut={(triangleIds) => setFlagged({ on: stlBuffer, triangleIds })}
+        />
         {id !== undefined && (
           <details className="accordion">
             <summary>

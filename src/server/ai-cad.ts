@@ -1,11 +1,11 @@
 import { createServerFn } from "@tanstack/react-start";
-import { MAX_SELECTIONS, describeFacing } from "../lib/selection";
+import { MAX_SELECTIONS, describeSelection } from "../lib/selection";
 import { getSession } from "../lib/session";
 import { isRecord } from "../lib/guards";
 import { AI_LIMIT_USD, reserveSpend, settleSpend } from "./ai-budget";
 import { readBounds, readImage, readNumber, readText, readVec3 } from "./ai-input";
 import { requestCompletion } from "./openrouter";
-import type { Bounds, SelectionPayload } from "../lib/selection";
+import type { MarkedPatch, SelectionPayload } from "../lib/selection";
 
 const MAX_OUTPUT_TOKENS = 16_000;
 const REQUEST_TIMEOUT_MS = 120_000;
@@ -92,12 +92,17 @@ const RESPONSE_FORMAT = {
   },
 } as const;
 
+function readPatch(input: unknown): MarkedPatch {
+  if (!isRecord(input)) throw new Error("Expected a marked area.");
+  return { ...readBounds(input), normal: readVec3(input, "normal") };
+}
+
 function readSelection(input: unknown): SelectionPayload {
   if (!isRecord(input)) throw new Error("Expected a selection.");
   const { faces } = input;
   return {
     id: readNumber(input, "id"),
-    marked: readBounds(input.marked),
+    marked: readPatch(input.marked),
     faces: isRecord(faces)
       ? {
           ...readBounds(faces),
@@ -155,25 +160,13 @@ function validateInput(input: unknown): GenerateScadInput {
   throw new Error("Expected mode to be generate, repair or revise.");
 }
 
-const describeBounds = ({ min, max, centre }: Bounds) =>
-  `from [${min.join(", ")}] to [${max.join(", ")}], centre [${centre.join(", ")}]`;
-
 /** One marked part as message content: its measurements, then its two pictures. */
-function describeSelection({ id, marked, faces, view, contextImage, cropImage }: SelectionPayload) {
-  const lines = [`marked area: ${describeBounds(marked)}`];
-  if (faces) {
-    lines.push(
-      `faces: ${describeBounds(faces)}`,
-      `faces point in ${describeFacing(faces.normal)}; ${faces.areaMm2} mm2 in ${faces.triangleCount} triangles`,
-    );
-  } else {
-    lines.push("faces: none, only a spot on a larger surface");
-  }
-  lines.push(`pictures: ${view}`);
+function selectionContent(selection: SelectionPayload) {
+  const lines = describeSelection(selection);
   return [
-    { type: "text", text: `<selection id="${id}">\n${lines.join("\n")}\n</selection>` },
-    { type: "image_url", image_url: { url: contextImage } },
-    { type: "image_url", image_url: { url: cropImage } },
+    { type: "text", text: `<selection id="${selection.id}">\n${lines.join("\n")}\n</selection>` },
+    { type: "image_url", image_url: { url: selection.contextImage } },
+    { type: "image_url", image_url: { url: selection.cropImage } },
   ];
 }
 
@@ -216,7 +209,7 @@ function buildMessages(input: GenerateScadInput) {
         role: "user",
         content: [
           { type: "text", text: `<current_code>\n${input.currentCode}\n</current_code>` },
-          ...input.selections.flatMap(describeSelection),
+          ...input.selections.flatMap(selectionContent),
           { type: "text", text: request },
         ],
       },

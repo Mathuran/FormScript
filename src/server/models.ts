@@ -16,6 +16,7 @@ import {
   shareUrl,
   thumbnailKey,
 } from "./sharing";
+import { deleteCompiled } from "./kernel/compiled-folder";
 import { createModel, revert, workspace } from "./workspace";
 import { getHead, listVersions } from "./workspace/versions";
 import type { Actor } from "./workspace";
@@ -34,6 +35,8 @@ export interface SaveModelInput {
   /** Only used when creating. Defaults to OpenSCAD. */
   language?: KernelLanguage;
   promptHistory: Array<string>;
+  /** The version the code on screen was made from. Needed to save over an existing model. */
+  baseVersion?: number;
 }
 
 /** Expected failures are returned, not thrown, so `error` is always safe to show the user. */
@@ -70,7 +73,10 @@ function validateId(modelId: unknown) {
 
 function validateModel(input: unknown): SaveModelInput {
   if (typeof input !== "object" || input === null) throw new Error("Expected a model.");
-  const { id, title, scadCode, language, promptHistory } = input as Record<string, unknown>;
+  const { id, title, scadCode, language, promptHistory, baseVersion } = input as Record<
+    string,
+    unknown
+  >;
   if (language !== undefined && !isKernelLanguage(language)) {
     throw new Error("Expected openscad, build123d or jscad.");
   }
@@ -85,8 +91,15 @@ function validateModel(input: unknown): SaveModelInput {
   if (!Array.isArray(promptHistory) || !promptHistory.every((item) => typeof item === "string")) {
     throw new Error("Expected the prompt history to be a list of text.");
   }
+  if (
+    baseVersion !== undefined &&
+    (typeof baseVersion !== "number" || !Number.isInteger(baseVersion))
+  ) {
+    throw new Error("Expected baseVersion to be a version number.");
+  }
   return {
     ...(id === undefined ? {} : { id }),
+    ...(baseVersion === undefined ? {} : { baseVersion }),
     title: title.trim(),
     scadCode,
     ...(language === undefined ? {} : { language }),
@@ -127,17 +140,10 @@ export const getModel = createServerFn({ method: "GET" })
     const model = await findOwned(modelId, userId);
     if (!model) return null;
     const head = await getHead(env.DB, modelId);
-    const {
-      id,
-      title,
-      scadCode,
-      promptHistoryJson,
-      entryFile,
-      visibility,
-      license,
-      shareSlug,
-      language,
-    } = model;
+    const { id, title, promptHistoryJson, visibility, license, shareSlug, language } = model;
+    // From one row, so the code on screen is always the code of the version it is saved against.
+    const entryFile = head?.summary.entryFile ?? model.entryFile;
+    const scadCode = head?.files[entryFile] ?? model.scadCode;
     return {
       id,
       title,
@@ -180,20 +186,27 @@ export const saveModel = createServerFn({ method: "POST" })
       return created.ok ? { ok: true, id: created.id, version: 1 } : created;
     }
 
+    const model = await findOwned(id, userId);
+    if (!model) return NOT_FOUND;
+    const result = await workspace(id).write(id, studio(userId), {
+      changes: { [model.entryFile]: scadCode },
+      message: "Saved in the Studio",
+      ...(data.baseVersion === undefined ? {} : { baseVersion: data.baseVersion }),
+    });
+    if (!result.ok) {
+      if (!result.conflict) return { ok: false, error: result.error };
+      const { number, author } = result.conflict;
+      return {
+        ok: false,
+        error: `Not saved: ${author.label} saved version ${number} while you were editing. Load it or keep yours, then save again.`,
+      };
+    }
     // The title and prompts describe the model, not its files, so they are not versioned.
-    const rows = await drizzle(env.DB)
+    await drizzle(env.DB)
       .update(cadModels)
       .set({ title, promptHistoryJson })
-      .where(owned(id, userId))
-      .returning({ entryFile: cadModels.entryFile });
-    const entry = rows[0]?.entryFile;
-    if (entry === undefined) return NOT_FOUND;
-
-    const result = await workspace(id).write(id, studio(userId), {
-      changes: { [entry]: scadCode },
-      message: "Saved in the Studio",
-    });
-    return result.ok ? { ok: true, id, version: result.version.number } : result;
+      .where(owned(id, userId));
+    return { ok: true, id, version: result.version.number };
   });
 
 /**
@@ -256,7 +269,10 @@ export const deleteModel = createServerFn({ method: "POST" })
       .where(owned(modelId, userId))
       .returning({ id: cadModels.id });
     if (rows.length === 0) return NOT_FOUND;
-    await env.EXPORTS.delete(thumbnailKey(modelId));
+    await Promise.all([
+      env.EXPORTS.delete(thumbnailKey(modelId)),
+      deleteCompiled(env.EXPORTS, userId, modelId),
+    ]);
     return { ok: true };
   });
 
