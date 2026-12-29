@@ -127,8 +127,9 @@
     border-color: var(--bp-accent);
   }
 
+  /* Every select counts as read-only in CSS, so leave those out. */
   .field:disabled,
-  .field:read-only {
+  .field:not(select):read-only {
     border-style: dashed;
   }
 

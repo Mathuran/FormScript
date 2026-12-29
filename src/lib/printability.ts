@@ -149,7 +149,7 @@ const triangleOf = (half: number) => Math.floor(half / 3);
 
 /** Up to MAX_SPOTS places that are not all on top of each other, in the order given. */
 function spread<T extends { at: Vec }>(items: ReadonlyArray<T>, { size }: Mesh["bounds"]) {
-  const apart = Math.hypot(size.x, size.y, size.z) / 10;
+  const apart = Math.hypot(size.x, size.y, size.z) / 4;
   const kept: Array<T> = [];
   for (const item of items) {
     if (kept.length === MAX_SPOTS) break;
