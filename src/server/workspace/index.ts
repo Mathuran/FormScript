@@ -1,7 +1,7 @@
 import { env, waitUntil } from "cloudflare:workers";
 import { drizzle } from "drizzle-orm/d1";
 import { cadModels, modelFiles, modelVersions } from "../../db/schema";
-import { checkFiles } from "../../lib/kernel";
+import { checkModelFiles } from "../../lib/design";
 import { getVersion, readFiles } from "./versions";
 import type { KernelLanguage } from "../../lib/kernel";
 import type { License } from "../../lib/sharing";
@@ -41,7 +41,7 @@ export async function createModel(
   { checkInBackground = true }: { checkInBackground?: boolean } = {},
 ): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   const language = model.language ?? "openscad";
-  const problem = checkFiles(model.files, model.entry, language);
+  const problem = checkModelFiles(model.files, model.entry, language);
   if (problem) return { ok: false, error: problem };
 
   const id = crypto.randomUUID();

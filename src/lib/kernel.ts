@@ -28,6 +28,10 @@ export type ViewName = (typeof VIEW_NAMES)[number];
 
 export const MAX_FILES = 20;
 export const MAX_FILE_LENGTH = 60_000;
+/** Named parts in one model. */
+export const MAX_PARTS = 12;
+/** Lower-case letters, digits and single dashes, such as "lid" or "leg-2". */
+export const PART_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const MAX_VIEWS = 4;
 export const MIN_IMAGE_SIZE = 128;
 export const MAX_IMAGE_SIZE = 1024;
@@ -71,6 +75,19 @@ export interface GeometryStats {
   manifold: boolean;
 }
 
+/**
+ * One named part. Parts are modelled where they sit in the assembly, and each is a run of the
+ * triangles of the merged STL, so the whole model is still one mesh.
+ */
+export interface PartInfo {
+  /** Unique in the model, and matches PART_NAME. Unnamed parts are "part-1", "part-2" and so on. */
+  name: string;
+  /** This part's triangles in the STL are [firstTriangle, firstTriangle + triangleCount). */
+  firstTriangle: number;
+  triangleCount: number;
+  stats: GeometryStats;
+}
+
 export interface RenderedView {
   view: ViewName;
   png: ArrayBuffer;
@@ -87,7 +104,10 @@ export type KernelResult =
       stl: ArrayBuffer;
       /** A STEP file of the exact solid, from B-rep kernels such as build123d. */
       step?: ArrayBuffer;
+      /** Of the whole model: the volume is the sum of the parts, and it is manifold if all are. */
       stats: GeometryStats;
+      /** At least one, in the order of their triangles. Together they cover the whole STL. */
+      parts: Array<PartInfo>;
       /** Warnings only, since the compile succeeded. */
       diagnostics: Array<Diagnostic>;
       /** Lines the source printed with echo(). */

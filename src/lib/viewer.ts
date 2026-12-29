@@ -1,7 +1,15 @@
+import type { Joint, Material } from "./design";
+import type { PartInfo } from "./kernel";
 import type { ScadParameter } from "./scad-params";
 
 /** The URI of the 3D viewer that MCP hosts show next to show_model results. */
 export const VIEWER_URI = "ui://formscript/viewer.html";
+
+/** A part of the mesh behind `stlUrl`, with its look from the design file. */
+export interface ViewerPart extends PartInfo {
+  color?: string;
+  material?: Material;
+}
 
 /** What show_model and preview_params hand to the viewer as structured content. */
 export interface ViewerModel {
@@ -13,6 +21,10 @@ export interface ViewerModel {
   parameters: Array<ScadParameter>;
   /** A signed link to the compiled STL, valid for an hour. */
   stlUrl: string | null;
+  /** The parts of that STL, in triangle order. Empty when there is no mesh. */
+  parts: Array<ViewerPart>;
+  /** From the design file. May name parts that the geometry no longer has. */
+  joints: Array<Joint>;
   /** Why there is no mesh, such as compile errors. */
   problem: string | null;
   studioUrl: string | null;

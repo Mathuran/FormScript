@@ -154,6 +154,8 @@ const writeLink = (dir: string, link: Link) =>
 
 /** Source files: OpenSCAD, Python (build123d) and JavaScript (JSCAD). */
 const SOURCE_FILE = /\.(scad|py|js)$/;
+/** Part colours, joints and other facts about a design, at the top of any model's folder. */
+const DESIGN_FILE = "formscript.json";
 
 /**
  * Every source file under the folder, by path with forward slashes. A linked folder passes its
@@ -164,10 +166,13 @@ async function readLocal(dir: string, entryFile?: string): Promise<Record<string
   const files: Record<string, string> = {};
   const entries = await readdir(dir, { recursive: true, withFileTypes: true });
   for (const entry of entries) {
-    if (!entry.isFile() || !SOURCE_FILE.test(entry.name)) continue;
-    if (extension !== undefined && extname(entry.name) !== extension) continue;
+    if (!entry.isFile()) continue;
     const full = join(entry.parentPath, entry.name);
     const path = relative(dir, full).split(sep).join("/");
+    if (path !== DESIGN_FILE) {
+      if (!SOURCE_FILE.test(entry.name)) continue;
+      if (extension !== undefined && extname(entry.name) !== extension) continue;
+    }
     if (
       path
         .split("/")
@@ -407,7 +412,8 @@ async function create(
   if (existsSync(join(dir, LINK_FILE))) throw new CliError(`${dir} is already linked to a model.`);
   const files = await readLocal(dir);
   const paths = Object.keys(files);
-  if (paths.length === 0) throw new CliError(`No .scad, .py or .js files in ${dir}.`);
+  if (!paths.some((path) => path !== DESIGN_FILE))
+    throw new CliError(`No .scad, .py or .js files in ${dir}.`);
   // Anything with .scad files is OpenSCAD; otherwise Python files make a build123d model and
   // JavaScript files a JSCAD model.
   const language = paths.some((path) => path.endsWith(".scad"))
@@ -427,7 +433,12 @@ async function create(
       title,
       language,
       // Only the model's own language: a stray script beside .scad files is not part of it.
-      files: Object.fromEntries(sources.map((path) => [path, files[path]])),
+      files: Object.fromEntries(
+        [...sources, ...(DESIGN_FILE in files ? [DESIGN_FILE] : [])].map((path) => [
+          path,
+          files[path],
+        ]),
+      ),
       entry: entryFile,
     },
   );
@@ -484,7 +495,7 @@ async function watchFolder(dirArg: string | undefined, message: string | undefin
     });
 
   watch(dir, { recursive: true }, (_event, file) => {
-    if (!file || !SOURCE_FILE.test(String(file))) return;
+    if (!file || !(SOURCE_FILE.test(String(file)) || String(file) === DESIGN_FILE)) return;
     clearTimeout(timer);
     timer = setTimeout(() => void pushNow(), PUSH_DEBOUNCE_MS);
   });
