@@ -1,3 +1,4 @@
+import { isRecord } from "../../lib/guards";
 import { MAX_PARTS } from "../../lib/kernel";
 import type { Diagnostic, Point3 } from "../../lib/kernel";
 
@@ -24,14 +25,14 @@ const isNumber = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
 
 function point(value: unknown): Point3 | null {
-  if (typeof value !== "object" || value === null) return null;
-  const { x, y, z } = value as Record<string, unknown>;
+  if (!isRecord(value)) return null;
+  const { x, y, z } = value;
   return isNumber(x) && isNumber(y) && isNumber(z) ? { x, y, z } : null;
 }
 
 function diagnostic(value: unknown): Diagnostic | null {
-  if (typeof value !== "object" || value === null) return null;
-  const { severity, message, file, line } = value as Record<string, unknown>;
+  if (!isRecord(value)) return null;
+  const { severity, message, file, line } = value;
   if (typeof message !== "string") return null;
   return {
     severity: severity === "warning" ? "warning" : "error",
@@ -42,19 +43,17 @@ function diagnostic(value: unknown): Diagnostic | null {
 }
 
 function measured(value: Record<string, unknown>): Measured | null {
-  const box = value.bbox;
-  if (typeof box !== "object" || box === null) return null;
-  const corners = box as Record<string, unknown>;
-  const [min, max, size] = [point(corners.min), point(corners.max), point(corners.size)];
+  const { bbox } = value;
+  if (!isRecord(bbox)) return null;
+  const [min, max, size] = [point(bbox.min), point(bbox.max), point(bbox.size)];
   if (!min || !max || !size || !isNumber(value.volume)) return null;
   return { bbox: { min, max, size }, volume: value.volume };
 }
 
 function reportedPart(value: unknown): ReportedPart | null {
-  if (typeof value !== "object" || value === null) return null;
-  const part = value as Record<string, unknown>;
-  const size = measured(part);
-  const { name, triangles } = part;
+  if (!isRecord(value)) return null;
+  const size = measured(value);
+  const { name, triangles } = value;
   if (!size || typeof name !== "string" || !isNumber(triangles)) return null;
   if (!Number.isInteger(triangles) || triangles < 1) return null;
   return { ...size, name, triangles };
@@ -66,14 +65,13 @@ function reportedPart(value: unknown): ReportedPart | null {
  * same process, so nothing in it is trusted: every field is checked, and null means unreadable.
  */
 export function readPythonResult(json: string): PythonResult | null {
-  let parsed: unknown;
+  let result: unknown;
   try {
-    parsed = JSON.parse(json);
+    result = JSON.parse(json);
   } catch {
     return null;
   }
-  if (typeof parsed !== "object" || parsed === null) return null;
-  const result = parsed as Record<string, unknown>;
+  if (!isRecord(result)) return null;
   const echoes = Array.isArray(result.echoes)
     ? result.echoes.filter((line): line is string => typeof line === "string").slice(-200)
     : [];

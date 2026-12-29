@@ -16,8 +16,25 @@ interface SeedAccount {
   password: string;
 }
 
+function isSeedAccount(value: unknown): value is SeedAccount {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "name" in value &&
+    typeof value.name === "string" &&
+    "email" in value &&
+    typeof value.email === "string" &&
+    "password" in value &&
+    typeof value.password === "string"
+  );
+}
+
 function loadAccount(): SeedAccount {
-  if (existsSync(FILE)) return JSON.parse(readFileSync(FILE, "utf8")) as SeedAccount;
+  if (existsSync(FILE)) {
+    const saved: unknown = JSON.parse(readFileSync(FILE, "utf8"));
+    if (!isSeedAccount(saved)) throw new Error(`${FILE.pathname} is not a seed account.`);
+    return saved;
+  }
   const account = {
     name: "Seed User",
     email: "seed@formscript.test",
