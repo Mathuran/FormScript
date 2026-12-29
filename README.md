@@ -177,6 +177,15 @@ Every edit makes a version labelled with the client's name ("Claude via MCP"), c
 user's kernel and returns diagnostics with line numbers, stats and a preview, so agents rarely need
 a separate render. The Studio sees the edits live. STL exports are kept in R2 (`EXPORTS`).
 
+Each version compiles once. The result is kept in the same bucket under `compiled/`, so inspecting,
+exporting or showing an unchanged model reuses it, and pictures are rendered from the stored mesh. A
+change to the kernel image makes new results. Raise `COMPILER_REVISION` in
+`src/server/kernel/cache.ts` when a change to the compile code itself would change them.
+
+Edits never silently overwrite each other. Text replacements and slider values are applied to the
+newest source, and replacing or deleting a whole file names the version it was read at and is
+refused if a newer one exists.
+
 ### 3D viewer in the chat (MCP App)
 
 `show_model` carries an [MCP App](https://modelcontextprotocol.io/docs/extensions/apps): hosts
@@ -507,7 +516,9 @@ Use `pnpm run deploy`, not `pnpm deploy`, which is a different built-in pnpm com
 `FORMSCRIPT_DEPLOY_SUBMITTED=yes` is set for that command. Use `pnpm deploy:beta` for everything else.
 
 To deploy your own copy, create a D1 database, put its id in `wrangler.jsonc`, create the R2
-bucket with `wrangler r2 bucket create formscript-exports`, set the three
+bucket with `wrangler r2 bucket create formscript-exports`, clear out old compiles with
+`wrangler r2 bucket lifecycle add formscript-exports old-compiles compiled/ --expire-days 30`
+(they are made again when needed), set the three
 variables with `wrangler secret put` (using your deployed URL), run the remote migrations, then
 deploy. Server compiles need the Workers Paid plan, which includes Containers, and Docker on the
 machine that deploys, to build the image.

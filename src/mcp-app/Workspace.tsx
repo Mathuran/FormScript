@@ -326,6 +326,7 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
         model_id: model.id,
         path: file,
         content,
+        base_version: model.version,
         message: `Edited ${file} in the workspace`,
       }),
     );

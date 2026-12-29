@@ -27,6 +27,12 @@ lives in a section below.
   promises, on `any` leaking from untyped values, and on deprecated APIs. `pnpm check:ci` runs on
   every PR into `main`.
 
+- 2026-12-29 · #43 · Server compiles are stored and reused. If a change under `src/server/kernel`
+  changes results or the stored fields, raise `COMPILER_REVISION` in `cache.ts`. Changes to the
+  Dockerfile and the runner scripts are picked up on their own.
+- 2026-12-29 · #43 · Never read a model's files, change them and write them back from outside
+  `ModelWorkspace`. Pass it the change (`replace`, `params`), or `baseVersion` for a whole file.
+
 ## Patterns to adopt
 
 Each is half-adopted today. New code should use the target pattern, and the agent migrates the

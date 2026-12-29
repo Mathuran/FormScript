@@ -1,6 +1,5 @@
 import { Files, SandboxFileError } from "@cloudflare/sandbox";
 import { DurableObject } from "cloudflare:workers";
-import { geometryFiles } from "../../lib/design";
 import { COMPILE_TIMEOUT_MS, checkFiles } from "../../lib/kernel";
 import {
   IDLE_TIMEOUT_MS,
@@ -9,6 +8,7 @@ import {
   reserveCompute,
   settleCompute,
 } from "./compute-budget";
+import { KERNEL_VERSION } from "./cache";
 import { analyzeStl, parseConsole, readStats } from "./openscad-output";
 import { readPythonResult } from "./python-output";
 import { readStressReport } from "./stress";
@@ -52,6 +52,9 @@ const refuse = (reason: KernelRefusal, message: string): Refusal => ({
   message,
 });
 
+/** Where the kernel version of the running container is kept. */
+const RUNNING_VERSION_KEY = "kernelVersion";
+
 class Timeout extends Error {}
 
 /** A model built into a mesh, before any pictures are rendered. */
@@ -81,8 +84,15 @@ export class CadKernel extends DurableObject<Env> {
     super(ctx, env);
     void ctx.blockConcurrencyWhile(async () => {
       ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS compile_log (at INTEGER NOT NULL)");
+      if (!ctx.container?.running) return;
+      if (ctx.storage.kv.get(RUNNING_VERSION_KEY) !== KERNEL_VERSION) {
+        // Started before a deploy that changed the kernel. Its results would be stored as the
+        // new kernel's, so the next compile starts the new image instead.
+        await ctx.container.destroy();
+        return;
+      }
       // Each object instance must set this itself; a running container does not keep it.
-      if (ctx.container?.running) await ctx.container.setInactivityTimeout(IDLE_TIMEOUT_MS);
+      await ctx.container.setInactivityTimeout(IDLE_TIMEOUT_MS);
     });
   }
 
@@ -90,9 +100,7 @@ export class CadKernel extends DurableObject<Env> {
    * Compiles one model, rendering the requested views. `modelKey` identifies the model so that
    * only one compile of it runs at a time. Never throws for expected failures.
    */
-  async compile(userId: string, modelKey: string, model: KernelRequest): Promise<KernelResult> {
-    // The design file is not source code, so it never reaches the compiler.
-    const request = { ...model, files: geometryFiles(model.files) };
+  async compile(userId: string, modelKey: string, request: KernelRequest): Promise<KernelResult> {
     const filesProblem = checkFiles(request.files, request.entry, request.language);
     if (filesProblem)
       return {
@@ -147,6 +155,25 @@ export class CadKernel extends DurableObject<Env> {
         return { ok: true, report, picture, triangleStress };
       },
     );
+  }
+
+  /** Renders pictures of a mesh compiled earlier. Counts against the same limits as a compile. */
+  async render(
+    userId: string,
+    modelKey: string,
+    stl: ArrayBuffer,
+    views: Array<ViewName>,
+    imageSize: number,
+  ): Promise<{ ok: true; views: Array<RenderedView> } | Refusal> {
+    return this.#metered(userId, modelKey, "The render", async (container, files, job, signal) => {
+      const asKernel = { user: KERNEL_USER, signal };
+      await files.mkdir(job, { ...asKernel, recursive: true });
+      await files.writeFile(`${job}/out.stl`, new Uint8Array(stl), asKernel);
+      return {
+        ok: true as const,
+        views: await this.#renderViews(container, files, job, views, imageSize, signal),
+      };
+    });
   }
 
   /**
@@ -219,6 +246,7 @@ export class CadKernel extends DurableObject<Env> {
       // standard-1 is 1/2 vCPU, 4 GiB memory and 8 GB disk; compute-budget.ts prices that size.
       // Network access is off: models cannot fetch anything, and include paths stay local.
       container.start({ image, instance: "standard-1", enableInternet: false });
+      this.ctx.storage.kv.put(RUNNING_VERSION_KEY, KERNEL_VERSION);
     }
     await container.setInactivityTimeout(IDLE_TIMEOUT_MS);
 
@@ -268,32 +296,14 @@ export class CadKernel extends DurableObject<Env> {
     if (!built.ok) return built;
     const { stl, stats, diagnostics, echoes, compileMs, step } = built;
 
-    const views: Array<RenderedView> = [];
-    if (request.views.length > 0) {
-      // Rendering the finished mesh is much faster than evaluating the source again.
-      await files.writeFile(`${job}/view.scad`, 'import("out.stl");\n', asKernel);
-      for (const view of request.views) {
-        const size = `${request.imageSize},${request.imageSize}`;
-        const render = await this.#exec(container, job, signal, [
-          "openscad",
-          "view.scad",
-          "-o",
-          `${view}.png`,
-          "--render",
-          "--autocenter",
-          "--viewall",
-          "--projection=o",
-          `--imgsize=${size}`,
-          `--camera=0,0,0,${CAMERA_ROTATION[view]},0`,
-          "--colorscheme=Tomorrow",
-        ]);
-        const png =
-          render.exitCode === 0
-            ? await readOptional(files, `${job}/${view}.png`, asKernel)
-            : undefined;
-        if (png) views.push({ view, png });
-      }
-    }
+    const views = await this.#renderViews(
+      container,
+      files,
+      job,
+      request.views,
+      request.imageSize,
+      signal,
+    );
 
     return {
       ok: true,
@@ -306,6 +316,43 @@ export class CadKernel extends DurableObject<Env> {
       views,
       compileMs,
     };
+  }
+
+  /** Pictures of the job's out.stl. Much faster than evaluating the source again. */
+  async #renderViews(
+    container: Container,
+    files: Files,
+    job: string,
+    wanted: Array<ViewName>,
+    imageSize: number,
+    signal: AbortSignal,
+  ): Promise<Array<RenderedView>> {
+    const asKernel = { user: KERNEL_USER, signal };
+    const views: Array<RenderedView> = [];
+    if (wanted.length === 0) return views;
+    await files.writeFile(`${job}/view.scad`, 'import("out.stl");\n', asKernel);
+    for (const view of wanted) {
+      const size = `${imageSize},${imageSize}`;
+      const render = await this.#exec(container, job, signal, [
+        "openscad",
+        "view.scad",
+        "-o",
+        `${view}.png`,
+        "--render",
+        "--autocenter",
+        "--viewall",
+        "--projection=o",
+        `--imgsize=${size}`,
+        `--camera=0,0,0,${CAMERA_ROTATION[view]},0`,
+        "--colorscheme=Tomorrow",
+      ]);
+      const png =
+        render.exitCode === 0
+          ? await readOptional(files, `${job}/${view}.png`, asKernel)
+          : undefined;
+      if (png) views.push({ view, png });
+    }
+    return views;
   }
 
   /** OpenSCAD with the Manifold backend, the same engine as the browser build. */
