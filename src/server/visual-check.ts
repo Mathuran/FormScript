@@ -1,9 +1,10 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getSession } from "../lib/session";
+import { isRecord } from "../lib/guards";
 import { AI_LIMIT_USD, reserveSpend, settleSpend } from "./ai-budget";
 import { MAX_ISSUES, MAX_ISSUE_LENGTH, MAX_PROMPT_LENGTH } from "./ai-cad";
 import { readImage, readText, readVec3 } from "./ai-input";
-import { isRecord, requestCompletion } from "./openrouter";
+import { requestCompletion } from "./openrouter";
 import type { Vec3 } from "../lib/selection";
 
 const MAX_OUTPUT_TOKENS = 2_000;

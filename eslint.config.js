@@ -77,6 +77,19 @@ export default [
         { considerDefaultExhaustiveForUnions: true },
       ],
       "@typescript-eslint/no-deprecated": "error",
+      // Untrusted data is narrowed with a type guard, never asserted into shape.
+      "@typescript-eslint/consistent-type-assertions": [
+        "error",
+        { assertionStyle: "as", objectLiteralTypeAssertions: "never" },
+      ],
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector:
+            "TSAsExpression > CallExpression.expression[callee.object.name='JSON'][callee.property.name='parse']",
+          message: "Parse to `unknown` and narrow with a type guard instead of casting.",
+        },
+      ],
 
       // Module hygiene under verbatimModuleSyntax.
       "@typescript-eslint/consistent-type-exports": "error",

@@ -24,6 +24,10 @@ class CliError extends Error {}
 // ---------------------------------------------------------------------------------------------
 // Configuration
 
+/** True for any non-null object, so its properties can be read as `unknown`. */
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null;
+
 interface Config {
   url: string;
   key: string;
@@ -35,8 +39,8 @@ const configPath = () =>
 async function readConfig(): Promise<Partial<Config>> {
   try {
     const parsed: unknown = JSON.parse(await readFile(configPath(), "utf8"));
-    if (typeof parsed !== "object" || parsed === null) return {};
-    const { url, key } = parsed as Record<string, unknown>;
+    if (!isRecord(parsed)) return {};
+    const { url, key } = parsed;
     return {
       ...(typeof url === "string" ? { url } : {}),
       ...(typeof key === "string" ? { key } : {}),
@@ -141,12 +145,33 @@ interface Link {
 
 const hash = (source: string) => createHash("sha256").update(source).digest("hex");
 
+const isStringRecord = (value: unknown): value is Record<string, string> =>
+  isRecord(value) && Object.values(value).every((item) => typeof item === "string");
+
+function isLink(value: unknown): value is Link {
+  if (!isRecord(value)) return false;
+  const { modelId, title, version, entryFile, readOnly, hashes } = value;
+  return (
+    typeof modelId === "string" &&
+    typeof title === "string" &&
+    typeof version === "number" &&
+    typeof entryFile === "string" &&
+    typeof readOnly === "boolean" &&
+    isStringRecord(hashes)
+  );
+}
+
 async function readLink(dir: string): Promise<Link> {
+  let link: unknown;
   try {
-    return JSON.parse(await readFile(join(dir, LINK_FILE), "utf8")) as Link;
+    link = JSON.parse(await readFile(join(dir, LINK_FILE), "utf8"));
   } catch {
+    link = null;
+  }
+  if (!isLink(link)) {
     throw new CliError(`${dir} is not linked to a model. Run \`formscript pull <model>\` first.`);
   }
+  return link;
 }
 
 const writeLink = (dir: string, link: Link) =>

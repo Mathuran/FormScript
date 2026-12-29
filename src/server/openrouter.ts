@@ -1,13 +1,10 @@
 import { env } from "cloudflare:workers";
+import { isRecord } from "../lib/guards";
 
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 // Must support structured outputs and pictures. If you change it, check RESERVATION_USD in
 // ai-budget.ts. OpenRouter no longer serves anthropic/claude-sonnet-4.
 export const OPENROUTER_MODEL = "anthropic/claude-sonnet-5.5";
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
 
 /** `error` is always safe to show the user. */
 export type Completion =
