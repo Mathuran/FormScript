@@ -200,6 +200,22 @@ ignores touches until tapped ("Tap to turn"), so the chat still scrolls past it.
 unsaved slider values are kept with `window.openai.setWidgetState`. The Studio's viewport is
 unchanged.
 
+#### Try it: simulated physics
+
+**Try it** in the viewer stands the design on a table, where people can drop it, push it, drag its
+parts and add balls. Parts move as the `joints` of `formscript.json` say.
+
+- **Engine.** [Jolt Physics](https://github.com/jrouwe/JoltPhysics.js) (MIT), in its plain JavaScript
+  build, because the default content policy of MCP Apps does not allow WebAssembly.
+  `scripts/jolt-plugin.ts` serves it from the `jolt-physics` package at `/jolt/`, and the view imports
+  it only when Try it opens. When you update the package, update `JOLT_VERSION` in
+  `src/lib/physics/jolt.ts` too.
+- **Shapes.** Engines cannot collide two moving meshes. Nearly convex parts and wheels use their
+  convex hull, and the rest use at most 64 blocks that keep their hollows (`voxels.ts`). Weight and
+  balance come from the real mesh.
+- **Joints.** Parts joined to each other pass through each other, so a joint without limits can swing
+  a part into its neighbour.
+
 ### Workspace app in the chat
 
 `open_workspace` opens the whole workspace as an MCP App (`ui://formscript/workspace.html`, the same

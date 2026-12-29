@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ParameterSliders } from "../components/ParameterSliders";
-import { Viewport3D } from "../components/Viewport3D";
 import { app, hostDownload, isNarrow, safeAreaStyle } from "./host";
+import { ModelView } from "./ModelView";
 import { useLiveModel } from "./useLiveModel";
 import type { Theme } from "./host";
 import type { ViewerModel } from "../lib/viewer";
@@ -17,7 +17,7 @@ interface ViewerProps {
 /** One model, opened by show_model: a card in the chat, with sliders in fullscreen. */
 export function Viewer({ initial, host, theme, onToggleFullscreen }: ViewerProps) {
   const live = useLiveModel<ViewerModel>("viewer");
-  const { model, stl, parameters, changed, busy, note, show } = live;
+  const { model, stl, shape, parameters, changed, busy, note, show } = live;
   const [saved, setSaved] = useState<string | null>(null);
 
   useEffect(() => {
@@ -104,11 +104,11 @@ export function Viewer({ initial, host, theme, onToggleFullscreen }: ViewerProps
         {status}
         <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1fr)_18rem] sm:grid-rows-1">
           <div className="min-h-0">
-            <Viewport3D
-              stlBuffer={stl}
-              compileMs={null}
+            <ModelView
+              stl={stl}
+              shape={shape ?? model}
               isCompiling={busy}
-              colorScheme={theme}
+              theme={theme}
               compact={isNarrow()}
               {...(download && { onDownload: download })}
             />
@@ -126,13 +126,13 @@ export function Viewer({ initial, host, theme, onToggleFullscreen }: ViewerProps
   // taps the view.
   const view = (
     <div className="h-72 sm:h-96">
-      <Viewport3D
-        stlBuffer={stl}
-        compileMs={null}
+      <ModelView
+        stl={stl}
+        shape={shape ?? model}
         isCompiling={busy}
         tapToTurn
         compact
-        colorScheme={theme}
+        theme={theme}
       />
     </div>
   );

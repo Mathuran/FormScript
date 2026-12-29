@@ -25,6 +25,8 @@ export interface ViewerModel {
   parts: Array<ViewerPart>;
   /** From the design file. May name parts that the geometry no longer has. */
   joints: Array<Joint>;
+  /** Where the physics engine is served, for Try it. */
+  physicsUrl: string;
   /** Why there is no mesh, such as compile errors. */
   problem: string | null;
   studioUrl: string | null;

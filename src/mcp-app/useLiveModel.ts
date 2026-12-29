@@ -12,6 +12,8 @@ const PREVIEW_DEBOUNCE_MS = 350;
 export function useLiveModel<T extends ViewerModel>(viewName: string) {
   const [model, setModel] = useState<T | null>(null);
   const [stl, setStl] = useState<ArrayBuffer | null>(null);
+  /** The server's answer the mesh came from. Sliders can change the parts, unlike `model`. */
+  const [shape, setShape] = useState<ViewerModel | null>(null);
   const [values, setValues] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -25,7 +27,9 @@ export function useLiveModel<T extends ViewerModel>(viewName: string) {
       return;
     }
     try {
-      setStl(await downloadMesh(next.stlUrl));
+      const mesh = await downloadMesh(next.stlUrl);
+      setStl(mesh);
+      setShape(next);
     } catch (error) {
       setNote(error instanceof Error ? error.message : "Could not load the mesh.");
     }
@@ -136,6 +140,7 @@ export function useLiveModel<T extends ViewerModel>(viewName: string) {
   return {
     model,
     stl,
+    shape,
     values,
     parameters,
     changed: Object.keys(values).length > 0,
