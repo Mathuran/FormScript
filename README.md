@@ -462,14 +462,34 @@ pnpm db:seed
 | `pnpm build`                           | Production build                          |
 | `pnpm db:generate --name <short_name>` | New migration from the Drizzle schema     |
 | `pnpm db:migrate:remote`               | Apply migrations to the deployed database |
-| `pnpm run deploy`                      | Build and deploy to Cloudflare            |
+| `pnpm run deploy`                      | Build and deploy the main site            |
+| `pnpm deploy:beta`                     | Build, migrate and deploy the beta        |
 
-Use `pnpm run deploy`, not `pnpm deploy`, which is a different built-in pnpm command.
+Use `pnpm run deploy`, not `pnpm deploy`, which is a different built-in pnpm command. It and
+`pnpm db:migrate:remote` change the main site and its database, so they run only from `main`.
 
 To deploy your own copy, create a D1 database, put its id in `wrangler.jsonc`, create the R2
 bucket with `wrangler r2 bucket create formscript-exports`, set the three
 variables with `wrangler secret put` (using your deployed URL), run the remote migrations, then
 deploy. Server compiles need the Workers Paid plan, which includes Containers, and Docker on the
 machine that deploys, to build the image.
+
+### Hosted beta
+
+The beta is a separate Worker, `formscript-beta`, for trying the `beta` branch from real AI apps. It
+has its own D1 database (`formscript-beta`), R2 bucket (`formscript-beta-exports`), Durable Objects,
+containers and secrets, set under `env.beta` in `wrangler.jsonc`, and shares nothing with the main
+site except the Cloudflare account. Accounts and models from one do not exist on the other.
+
+To set it up once, with Docker running and Wrangler signed in:
+
+1. Create the database and bucket with `pnpm beta:create`.
+2. Copy `.dev.vars.example` to `.dev.vars.beta` (gitignored) and fill it in, with a new
+   `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL=https://formscript-beta.<your subdomain>.workers.dev`.
+   Anyone can sign up, so use an OpenRouter key with its own credit limit.
+3. Deploy with `pnpm deploy:beta --secrets-file .dev.vars.beta`.
+
+After that, `pnpm deploy:beta` builds, applies new migrations and deploys. Connect an AI app to
+`https://formscript-beta.<your subdomain>.workers.dev/mcp`.
 
 The bundled OpenSCAD build is GPL-licensed software. Check the licence terms before distributing it.

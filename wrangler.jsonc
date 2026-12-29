@@ -42,4 +42,39 @@
   "secrets": {
     "required": ["BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "OPENROUTER_API_KEY", "SUPPORT_EMAIL"],
   },
+  // The hosted beta: `pnpm deploy:beta` builds it as its own Worker, formscript-beta, with its own
+  // database, bucket, Durable Objects and containers. Bindings and secrets are not inherited, so a
+  // binding added above must be repeated here, never pointing at the top-level database or bucket.
+  // The database has no id because Wrangler finds it by name.
+  "env": {
+    "beta": {
+      "d1_databases": [
+        { "binding": "DB", "database_name": "formscript-beta", "migrations_dir": "drizzle" },
+      ],
+      "r2_buckets": [{ "binding": "EXPORTS", "bucket_name": "formscript-beta-exports" }],
+      "durable_objects": {
+        "bindings": [
+          { "name": "KERNEL", "class_name": "CadKernel" },
+          { "name": "WORKSPACE", "class_name": "ModelWorkspace" },
+        ],
+      },
+      "containers": [
+        {
+          "class_name": "CadKernel",
+          "scheduling_policy": "durable_object",
+          "images": {
+            "kernel": { "dockerfile": "./containers/kernel/Dockerfile" },
+          },
+        },
+      ],
+      "secrets": {
+        "required": [
+          "BETTER_AUTH_SECRET",
+          "BETTER_AUTH_URL",
+          "OPENROUTER_API_KEY",
+          "SUPPORT_EMAIL",
+        ],
+      },
+    },
+  },
 }
