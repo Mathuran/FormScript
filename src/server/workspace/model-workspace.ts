@@ -2,7 +2,8 @@ import { DurableObject } from "cloudflare:workers";
 import { and, eq, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { cadModels, modelFiles, modelVersions } from "../../db/schema";
-import { MAX_IMAGE_SIZE, checkFiles } from "../../lib/kernel";
+import { checkModelFiles } from "../../lib/design";
+import { MAX_IMAGE_SIZE } from "../../lib/kernel";
 import { compileOnServer } from "../kernel";
 import { getHead, toCheck, toSummary } from "./versions";
 import type { BatchItem } from "drizzle-orm/batch";
@@ -123,7 +124,7 @@ export class ModelWorkspace extends DurableObject<Env> {
       else files[path] = source;
     }
     const entry = request.entry ?? model.entryFile;
-    const problem = checkFiles(files, entry, model.language);
+    const problem = checkModelFiles(files, entry, model.language);
     if (problem) return { ok: false as const, error: problem };
 
     const removed = [...before.keys()].filter((path) => !(path in files));

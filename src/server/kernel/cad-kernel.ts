@@ -1,5 +1,6 @@
 import { Files, SandboxFileError } from "@cloudflare/sandbox";
 import { DurableObject } from "cloudflare:workers";
+import { geometryFiles } from "../../lib/design";
 import { COMPILE_TIMEOUT_MS, checkFiles } from "../../lib/kernel";
 import {
   IDLE_TIMEOUT_MS,
@@ -80,7 +81,9 @@ export class CadKernel extends DurableObject<Env> {
    * Compiles one model, rendering the requested views. `modelKey` identifies the model so that
    * only one compile of it runs at a time. Never throws for expected failures.
    */
-  async compile(userId: string, modelKey: string, request: KernelRequest): Promise<KernelResult> {
+  async compile(userId: string, modelKey: string, model: KernelRequest): Promise<KernelResult> {
+    // The design file is not source code, so it never reaches the compiler.
+    const request = { ...model, files: geometryFiles(model.files) };
     const container = this.ctx.container;
     if (!container) return refuse("unavailable", "Server compiles are not set up here.");
     const filesProblem = checkFiles(request.files, request.entry, request.language);
@@ -231,6 +234,7 @@ export class CadKernel extends DurableObject<Env> {
       stl,
       ...(step ? { step } : {}),
       stats,
+      parts: [{ name: "part-1", firstTriangle: 0, triangleCount: stats.triangles, stats }],
       diagnostics: diagnostics.filter((diagnostic) => diagnostic.severity === "warning"),
       echoes,
       views,

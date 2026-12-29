@@ -8,6 +8,7 @@ import { desc, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as z from "zod";
 import { cadModels } from "../../db/schema";
+import { readDesign } from "../../lib/design";
 import { parseParameters, updateParameter } from "../../lib/parameters";
 import { VIEWER_URI, WORKSPACE_URI } from "../../lib/viewer";
 import { storeExport } from "../exports";
@@ -40,10 +41,12 @@ async function viewerModel(
   model: ModelRow,
   actor: Actor,
   version: number,
-  parameters: ViewerModel["parameters"],
+  files: Record<string, string>,
   result: KernelResult | undefined,
 ): Promise<ViewerModel> {
   const stl = result?.ok ? await storeExport(result.stl, model.title, version) : null;
+  const read = readDesign(files);
+  const design = read.ok ? read.design : null;
   const isOwner = model.userId === actor.userId;
   const base = env.BETTER_AUTH_URL;
   return {
@@ -51,8 +54,15 @@ async function viewerModel(
     title: model.title,
     version,
     readOnly: !isOwner,
-    parameters,
+    parameters: parseParameters(files[model.entryFile] ?? "", model.language),
     stlUrl: stl?.url ?? null,
+    parts: result?.ok
+      ? result.parts.map((part) => {
+          const { color, material } = design?.parts?.[part.name] ?? {};
+          return { ...part, ...(color ? { color } : {}), ...(material ? { material } : {}) };
+        })
+      : [],
+    joints: design?.joints ?? [],
     problem: problemOf(result),
     studioUrl: isOwner
       ? new URL(`/studio/${model.id}`, base).href
@@ -74,12 +84,11 @@ async function workspaceModel(model: ModelRow, actor: Actor): Promise<WorkspaceM
     wait: true,
   });
   const files = await readFiles(env.DB, model.id);
-  const parameters = parseParameters(files[model.entryFile] ?? "", model.language);
   const view = await viewerModel(
     model,
     actor,
     compiled?.version ?? model.headVersion,
-    parameters,
+    files,
     compiled?.result,
   );
   const isOwner = model.userId === actor.userId;
@@ -363,17 +372,16 @@ export function registerViewer(
         wait: true,
       });
       const files = await readFiles(env.DB, model.id);
-      const parameters = parseParameters(files[model.entryFile] ?? "", model.language);
       const view = await viewerModel(
         model,
         actor,
         compiled?.version ?? model.headVersion,
-        parameters,
+        files,
         compiled?.result,
       );
       const summary = view.problem
         ? `Showing ${model.title} v${view.version}. ${view.problem}`
-        : `Showing ${model.title} v${view.version} in the 3D viewer with ${parameters.length} sliders.`;
+        : `Showing ${model.title} v${view.version} in the 3D viewer with ${view.parameters.length} sliders.`;
       return {
         content: [{ type: "text", text: summary }],
         structuredContent: { model: view },
@@ -412,20 +420,15 @@ export function registerViewer(
       for (const [name, value] of Object.entries(values)) {
         if (known.has(name)) source = updateParameter(source, model.language, name, value);
       }
+      const previewed = { ...files, [model.entryFile]: source };
       const result = await compileOnServer(actor.userId, model.id, {
         language: model.language,
-        files: { ...files, [model.entryFile]: source },
+        files: previewed,
         entry: model.entryFile,
         views: [],
         imageSize: 512,
       });
-      const view = await viewerModel(
-        model,
-        actor,
-        model.headVersion,
-        parseParameters(source, model.language),
-        result,
-      );
+      const view = await viewerModel(model, actor, model.headVersion, previewed, result);
       return {
         content: [{ type: "text", text: view.problem ?? "Preview ready." }],
         structuredContent: { model: view },
