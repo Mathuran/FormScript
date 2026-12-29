@@ -16,12 +16,15 @@ import {
 import { VISIBILITIES } from "../../lib/sharing";
 import { unifiedDiff } from "../../lib/line-diff";
 import { parseParameters } from "../../lib/parameters";
+import { stlToThreeMf } from "../../lib/three-mf";
 import { storeExport } from "../exports";
+
 import { MAX_TITLE_LENGTH } from "../models";
 import { findReadable, forkReadable, searchGallery, setVisibility, shareUrl } from "../sharing";
 import { createModel, revert, workspace } from "../workspace";
 import { getHead, getVersion, listVersions, readFiles } from "../workspace/versions";
 import { IDEMPOTENT_WRITE, PUBLISH, READ_ONLY, WRITE } from "./annotations";
+import { registerPrintCheck } from "./print";
 import { registerStressTest } from "./stress";
 import { registerViewer } from "./viewer";
 import type { CallToolResult } from "@modelcontextprotocol/server";
@@ -39,6 +42,8 @@ Workflow: list_models or create_model, read_file, then edit_file. Every edit mak
 Other people's unlisted and public models are read-only: read_file, render, inspect and export work on them by share link, and fork_model copies one into the user's account to edit. search_gallery finds public models; share_model sets who can see one of the user's models. In hosts that show MCP Apps, show_model opens an interactive 3D view with sliders; prefer it to render when the user wants to look at or tune a model. open_workspace opens the user's whole FormScript workspace (library, sliders, code, versions and sharing) for them to work in themselves; when they have a model open there, you are told which one. While it is open it offers tools of its own (get_workspace_view, open_model_in_workspace, show_workspace_panel, try_slider_values) that change what the user sees, and edits you save with edit_file or set_params appear in it within seconds.
 
 Declare primary dimensions as top-level variables with Customizer ranges, such as \`width = 40; // [10:1:100]\` in OpenSCAD or \`width = 40  # [10:1:100]\` in Python, so people can adjust them with sliders. In OpenSCAD the BOSL2 library is installed (include <BOSL2/std.scad>) and no other, and text() has no fonts.
+
+When the user wants to 3D print a model, run check_printability before exporting, fix what it finds in the source where you can, and export with format "3mf".
 
 For build123d, pass language "build123d" to create_model. The entry file is main.py; start it with \`from build123d import *\` and either call show(part) or assign the final shape to \`result\`. print() output comes back as echoes. Use build123d when the user needs fillets, chamfers, lofts or a STEP file for other CAD tools; export with format "step".`;
 
@@ -551,14 +556,16 @@ export function createFormScriptServer(actor: Actor) {
     {
       title: "Export a file",
       description:
-        "Compiles the current version and returns a download link, valid for an hour: a binary STL, or a STEP file for build123d models.",
+        "Compiles the current version and returns a download link, valid for an hour: 3MF or binary STL for 3D printing, or STEP for build123d models.",
       annotations: READ_ONLY,
       inputSchema: z.object({
         model_id: anyModel,
         format: z
-          .enum(["stl", "step"])
+          .enum(["stl", "3mf", "step"])
           .optional()
-          .describe("stl (the default) or step. STEP needs a build123d model."),
+          .describe(
+            "stl (the default), 3mf or step. Prefer 3mf for slicers: it carries units and is smaller. STEP needs a build123d model.",
+          ),
       }),
     },
     async ({ model_id, format = "stl" }) => {
@@ -573,8 +580,14 @@ export function createFormScriptServer(actor: Actor) {
       if (!compiled.result.ok) return { isError: true, content: describeCompile(compiled.result) };
       if (format === "step") {
         const step = compiled.result.step;
-        if (!step) return fail("STEP export needs a build123d model. OpenSCAD models export STL.");
+        if (!step)
+          return fail("STEP export needs a build123d model. Other models export 3MF and STL.");
         const link = await storeExport(step, model.title, compiled.version, "step");
+        return { content: [json({ version: compiled.version, format, ...link })] };
+      }
+      if (format === "3mf") {
+        const threeMf = await stlToThreeMf(compiled.result.stl, model.title);
+        const link = await storeExport(threeMf, model.title, compiled.version, "3mf");
         return { content: [json({ version: compiled.version, format, ...link })] };
       }
       const link = await storeExport(compiled.result.stl, model.title, compiled.version);
@@ -582,6 +595,7 @@ export function createFormScriptServer(actor: Actor) {
     },
   );
 
+  registerPrintCheck(server, actor, findVisible);
   registerStressTest(server, actor, findVisible);
   registerViewer(server, actor, findVisible);
 

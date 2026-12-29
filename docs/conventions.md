@@ -20,6 +20,9 @@ Keep each entry to a few lines with file paths. The scheduled code quality agent
 Newest first, as `date · PR · message`. Delete a notice after 30 days, or sooner once its content
 lives in a section below.
 
+- 2026-12-29 · Print checks · Tests run with Vitest: put `*.test.ts` beside the code in `src/` and run
+  `pnpm test`. CI runs them on every PR into `main`. Read compiled geometry with `readMesh`
+  (`src/lib/mesh.ts`), whose triangle `i` is always STL facet `i`.
 - 2026-12-21 · quality PR · `isRecord` now lives in `src/lib/guards.ts` (runs anywhere); import it
   from there. `src/lib/workspace.ts` exports `isModelCheck` and `isLiveMessage` for workspace JSON.
   Lint now fails on `JSON.parse(...) as X` and on `{ ... } as X`: parse to `unknown` and narrow.

@@ -20,6 +20,7 @@ import { AppHeader, headerButtonClass } from "./AppHeader";
 import { DiscardDialog } from "./DiscardDialog";
 import { VersionHistory } from "./VersionHistory";
 import { ParameterSliders } from "./ParameterSliders";
+import { PrintCheck } from "./PrintCheck";
 import { PromptBar } from "./PromptBar";
 import { ServerCheckAlert, ServerCheckStatus } from "./ServerCheck";
 import { ShareSettings } from "./ShareSettings";
@@ -35,6 +36,7 @@ import type { NewSelection } from "./Viewport3D";
 const SLIDER_DEBOUNCE_MS = 150;
 
 const NO_SELECTIONS: Array<ModelSelection> = [];
+const NO_TRIANGLES: ReadonlyArray<number> = [];
 
 export interface WorkbenchModel {
   /** Absent until the model is first saved. */
@@ -93,6 +95,8 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
   /** The marked parts, with the compiled model they were marked on: they fit no other. */
   const [marked, setMarked] = useState({ on: stlBuffer, selections: NO_SELECTIONS });
   const selections = marked.on === stlBuffer ? marked.selections : NO_SELECTIONS;
+  /** What the print check points out, with the compiled model it was found on. */
+  const [flagged, setFlagged] = useState({ on: stlBuffer, triangleIds: NO_TRIANGLES });
   const promptInputRef = useRef<HTMLTextAreaElement>(null);
   const navigate = useNavigate();
   const showError = useErrorToast();
@@ -457,6 +461,8 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
             stlBuffer={stlBuffer}
             compileMs={compileMs}
             isCompiling={isCompiling}
+            title={title}
+            highlight={flagged.on === stlBuffer ? flagged.triangleIds : NO_TRIANGLES}
             {...(hasPrompt && {
               selecting: {
                 selections,
@@ -496,6 +502,10 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
             />
           </div>
         </details>
+        <PrintCheck
+          stlBuffer={stlBuffer}
+          onPointOut={(triangleIds) => setFlagged({ on: stlBuffer, triangleIds })}
+        />
         {id !== undefined && (
           <details className="accordion">
             <summary>

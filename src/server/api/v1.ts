@@ -13,6 +13,7 @@ import {
   isKernelLanguage,
 } from "../../lib/kernel";
 import { parseParameters } from "../../lib/parameters";
+import { stlToThreeMf } from "../../lib/three-mf";
 import { findReadable, forkReadable } from "../sharing";
 import { createModel, workspace } from "../workspace";
 import { getHead, listVersions, readFiles } from "../workspace/versions";
@@ -298,7 +299,7 @@ const routes: Array<{ method: string; pattern: RegExp; run: Route }> = [
   },
   {
     method: "GET",
-    pattern: /^models\/([^/]+)\/(stl|step)$/,
+    pattern: /^models\/([^/]+)\/(stl|3mf|step)$/,
     run: async (actor, _request, [ref = "", format = "stl"]) => {
       const { model } = await visible(decodeURIComponent(ref), actor);
       const compiled = await workspace(model.id).compileHead(model.id, actor.userId, {
@@ -316,12 +317,20 @@ const routes: Array<{ method: string; pattern: RegExp; run: Route }> = [
         if (!compiled.result.step) {
           throw new ApiError(
             400,
-            "STEP export needs a build123d model. OpenSCAD models export STL.",
+            "STEP export needs a build123d model. Other models export 3MF and STL.",
           );
         }
         return new Response(compiled.result.step, {
           headers: {
             "content-type": "model/step",
+            "x-formscript-version": String(compiled.version),
+          },
+        });
+      }
+      if (format === "3mf") {
+        return new Response(await stlToThreeMf(compiled.result.stl, model.title), {
+          headers: {
+            "content-type": "model/3mf",
             "x-formscript-version": String(compiled.version),
           },
         });
