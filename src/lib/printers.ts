@@ -1,6 +1,6 @@
 import type { Point3 } from "./kernel";
 
-/** Build volumes in millimetres, for one nozzle, from the makers' specifications (December 2026). */
+/** Build volumes in millimetres, for one nozzle, from published comparison charts (December 2026). */
 export const PRINTERS = {
   "bambu-256": { name: "Bambu Lab A1, P1, P2 or X1", bed: { x: 256, y: 256, z: 256 } },
   "bambu-a1-mini": { name: "Bambu Lab A1 mini", bed: { x: 180, y: 180, z: 180 } },
