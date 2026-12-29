@@ -394,6 +394,42 @@
     pointer-events: auto;
   }
 
+  .measure-panel {
+    position: absolute;
+    top: calc(var(--bp-space-3) + var(--bp-target) + var(--bp-space-2));
+    left: var(--bp-space-3);
+    z-index: var(--bp-z-panel);
+    display: grid;
+    gap: var(--bp-space-2);
+    max-width: min(18rem, calc(100% - 2 * var(--bp-space-3)));
+    padding: var(--bp-space-2) var(--bp-space-3);
+    background-color: var(--bp-surface);
+    border: var(--bp-border);
+    border-radius: var(--bp-radius);
+    font-size: var(--bp-text-sm);
+  }
+
+  .measure-line > line {
+    stroke: var(--bp-accent);
+    stroke-width: 2px;
+  }
+
+  .measure-line > circle {
+    fill: var(--bp-accent);
+    stroke: var(--bp-surface);
+    stroke-width: 2px;
+  }
+
+  /* The outline keeps the number readable over the model. */
+  .measure-line > text {
+    fill: var(--bp-text);
+    stroke: var(--bp-surface);
+    stroke-width: 4px;
+    paint-order: stroke;
+    font-size: var(--bp-text-sm);
+    font-weight: 600;
+  }
+
   /* Covers a locked view: drags scroll the page through it, and a tap unlocks turning. */
   .viewport-unlock {
     position: absolute;

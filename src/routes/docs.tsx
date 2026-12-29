@@ -18,6 +18,10 @@ const TOOLS: Array<[string, string]> = [
   ["set_params", "Sets slider values without touching the code."],
   ["render", "Pictures of the model from the front, top, right or a corner."],
   ["inspect", "Size, volume, triangle count and whether the mesh is watertight."],
+  [
+    "measure",
+    "Hole diameters and depths, spacing, wall thickness and other distances, in millimetres.",
+  ],
   ["history, diff_versions, revert", "Browse versions, compare them and go back."],
   ["export", "A one-hour download link for STL, or STEP for build123d models."],
   ["show_model", "An interactive 3D view with sliders, in apps that show MCP Apps."],

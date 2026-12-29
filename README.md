@@ -145,6 +145,19 @@ loads an agent's edit straight away; otherwise it offers to load it.
 The Studio's History panel lists versions and restores any of them as a new version, so nothing is
 lost. Titles and prompt history are not versioned.
 
+### Measuring
+
+[src/lib/measure](src/lib/measure/index.ts) reads dimensions off the compiled mesh, so it works the
+same for every kernel. It groups triangles into flat faces, then follows faces that lie on one
+circle to find holes, posts and rounded corners. The `measure` tool and the Studio's Measure button
+use the same code, so an agent and a person see the same numbers.
+
+- **Diameters** are the size the code asked for. A round hole in a mesh is really a polygon, so
+  `measure` also gives the largest pin that fits.
+- **Thickness** is read along a straight line through the model, as each stretch of material and gap.
+- **Not found:** cones, balls, threads and slots as such. A slot shows as two arcs and two faces.
+  Curves with fewer than eight sides count as flat faces.
+
 ### Agents over MCP
 
 `/mcp` is a remote MCP server (Streamable HTTP) for Claude, ChatGPT, Gemini, Cursor and any other
@@ -167,6 +180,7 @@ agent read, create, edit and fork any model the user owns. Nothing is shared bet
 | `set_params`    | Changes Customizer values without touching other code               |
 | `render`        | Pictures from up to four angles                                     |
 | `inspect`       | Bounding box, volume, triangle count, watertightness and parameters |
+| `measure`       | Hole sizes, spacing, wall thickness, flat faces and separate bodies |
 | `history`       | Versions with author, message and check result                      |
 | `diff_versions` | Unified diff between two versions                                   |
 | `revert`        | Restores a version as a new version                                 |

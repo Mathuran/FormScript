@@ -22,6 +22,7 @@ import { findReadable, forkReadable, searchGallery, setVisibility, shareUrl } fr
 import { createModel, revert, workspace } from "../workspace";
 import { getHead, getVersion, listVersions, readFiles } from "../workspace/versions";
 import { IDEMPOTENT_WRITE, PUBLISH, READ_ONLY, WRITE } from "./annotations";
+import { registerMeasure } from "./measure";
 import { registerViewer } from "./viewer";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import type { KernelResult, ViewName } from "../../lib/kernel";
@@ -492,6 +493,8 @@ export function createFormScriptServer(actor: Actor) {
       };
     },
   );
+
+  registerMeasure(server, actor, findVisible, describeCompile);
 
   server.registerTool(
     "history",

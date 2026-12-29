@@ -17,12 +17,17 @@ import {
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { STLLoader } from "three/addons/loaders/STLLoader.js";
+import { formatLength, useMeasure } from "../hooks/useMeasure";
 import { useHighContrast } from "../lib/contrast-mode";
 import { describeView, summarizeFaces } from "../lib/selection";
+import { createMeasurer } from "../lib/viewport-measure";
 import { captureSelection, createPicker } from "../lib/viewport-pick";
 import { LassoLayer } from "./LassoLayer";
+import { MeasurePanel } from "./MeasurePanel";
 import { Tooltip } from "./Tooltip";
+import type { MeasureOverlay } from "../hooks/useMeasure";
 import type { ModelSelection } from "../lib/selection";
+import type { Measurer, Picked } from "../lib/viewport-measure";
 import type { Lasso } from "../lib/viewport-pick";
 
 /** Where the camera sits relative to the model: in front, to the right and above. Z is up. */
@@ -67,6 +72,11 @@ function token(element: Element, name: string) {
   return new Color(getComputedStyle(element).getPropertyValue(name).trim());
 }
 
+/** A press that moves less than this, in CSS pixels, is a click and not a turn of the model. */
+const CLICK_SLIP = 5;
+
+const NO_MEASUREMENT: MeasureOverlay = { triangleIds: [], points: [], isLine: false };
+
 /** A selection that has not been given its number yet. */
 export type NewSelection = Omit<ModelSelection, "id">;
 
@@ -109,6 +119,11 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement, markers: SV
   });
   const picker = createPicker(renderer);
   let selections: ReadonlyArray<ModelSelection> = [];
+  let measured = NO_MEASUREMENT;
+  /** Made when the Measure tool first needs it, because most models are never measured. */
+  let measurer: Measurer | null | undefined;
+  let onMeasure: ((picked: Picked | null) => void) | null = null;
+  let press: { x: number; y: number } | null = null;
   let highlight: Mesh | null = null;
   let mesh: Mesh | null = null;
   let grid: GridHelper | null = null;
@@ -134,6 +149,56 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement, markers: SV
       // Beyond 1 is behind the camera.
       marker?.setAttribute("visibility", z < 1 ? "visible" : "hidden");
     }
+    placeMeasurement();
+  }
+
+  /** Keeps the measured line, its ends and its label on the model. */
+  function placeMeasurement() {
+    const ends = measured.points.map((point) => {
+      const { x, y, z } = new Vector3(...point).project(camera);
+      return {
+        x: ((x + 1) / 2) * container.clientWidth,
+        y: ((1 - y) / 2) * container.clientHeight,
+        isVisible: z < 1,
+      };
+    });
+    markers.querySelectorAll("[data-measure-end]").forEach((dot, index) => {
+      const end = ends[index];
+      dot.setAttribute("visibility", end?.isVisible ? "visible" : "hidden");
+      if (end) dot.setAttribute("transform", `translate(${end.x} ${end.y})`);
+    });
+    const line = markers.querySelector("[data-measure-line]");
+    const label = markers.querySelector("[data-measure-label]");
+    const [from, to] = ends;
+    const isLine = measured.isLine && from?.isVisible && to?.isVisible;
+    for (const part of [line, label]) {
+      part?.setAttribute("visibility", isLine ? "visible" : "hidden");
+    }
+    if (!from || !to) return;
+    line?.setAttribute("x1", String(from.x));
+    line?.setAttribute("y1", String(from.y));
+    line?.setAttribute("x2", String(to.x));
+    line?.setAttribute("y2", String(to.y));
+    label?.setAttribute("transform", `translate(${(from.x + to.x) / 2} ${(from.y + to.y) / 2})`);
+  }
+
+  function startPress(event: PointerEvent) {
+    press = event.isPrimary && event.button === 0 ? { x: event.clientX, y: event.clientY } : null;
+  }
+
+  function endPress(event: PointerEvent) {
+    const from = press;
+    press = null;
+    if (!from || !onMeasure || !event.isPrimary) return;
+    if (Math.hypot(event.clientX - from.x, event.clientY - from.y) > CLICK_SLIP) return;
+    const { left, top, width, height } = canvas.getBoundingClientRect();
+    const pointer = { x: event.clientX - left, y: event.clientY - top, width, height };
+    onMeasure(getMeasurer()?.pick(camera, pointer) ?? null);
+  }
+
+  function getMeasurer() {
+    if (measurer === undefined) measurer = mesh ? createMeasurer(mesh) : null;
+    return measurer;
   }
 
   function showHighlight(triangleIds: ReadonlyArray<number>) {
@@ -155,7 +220,10 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement, markers: SV
   }
 
   function showSelections() {
-    showHighlight(selections.flatMap(({ triangleIds }) => triangleIds));
+    showHighlight([
+      ...selections.flatMap(({ triangleIds }) => triangleIds),
+      ...measured.triangleIds,
+    ]);
   }
 
   function requestDraw() {
@@ -169,6 +237,8 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement, markers: SV
   const controls = new OrbitControls(camera, canvas);
   controls.addEventListener("change", requestDraw);
   canvas.addEventListener("webglcontextrestored", requestDraw);
+  canvas.addEventListener("pointerdown", startPress);
+  canvas.addEventListener("pointerup", endPress);
 
   const resizeObserver = new ResizeObserver(() => {
     const { clientWidth: width, clientHeight: height } = container;
@@ -219,6 +289,8 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement, markers: SV
   function clearModel() {
     showHighlight([]);
     picker.setGeometry(null);
+    measured = NO_MEASUREMENT;
+    measurer = undefined;
     if (mesh) {
       scene.remove(mesh);
       mesh.geometry.dispose();
@@ -272,6 +344,18 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement, markers: SV
       showSelections();
       requestDraw();
     },
+    /** Reports what each click lands on, or null for a click beside the model. */
+    setMeasuring(onPick: ((picked: Picked | null) => void) | null) {
+      onMeasure = onPick;
+      canvas.style.cursor = onPick ? "crosshair" : "";
+    },
+    /** What can be measured on the model, or null if it is too detailed. */
+    readFeatures: () => getMeasurer()?.features ?? null,
+    showMeasurement(next: MeasureOverlay) {
+      measured = next;
+      showSelections();
+      requestDraw();
+    },
     /** Measures and photographs what is inside the outline, or returns null if nothing is. */
     select(lasso: Lasso): NewSelection | null {
       if (!mesh) return null;
@@ -321,6 +405,8 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement, markers: SV
       resizeObserver.disconnect();
       controls.dispose();
       canvas.removeEventListener("webglcontextrestored", requestDraw);
+      canvas.removeEventListener("pointerdown", startPress);
+      canvas.removeEventListener("pointerup", endPress);
       clearModel();
       cancelAnimationFrame(frame);
       picker.dispose();
@@ -474,6 +560,8 @@ export function Viewport3D({
     viewportRef.current?.refreshColors();
   }, [highContrast, colorScheme]);
 
+  const measure = useMeasure(viewportRef, stlBuffer);
+
   function finishLasso(lasso: Lasso) {
     try {
       const selection = viewportRef.current?.select(lasso);
@@ -525,6 +613,23 @@ export function Viewport3D({
               </text>
             </g>
           ))}
+          {measure.active && (
+            <g className="measure-line">
+              <line data-measure-line visibility="hidden" />
+              <circle data-measure-end r="4" visibility="hidden" />
+              <circle data-measure-end r="4" visibility="hidden" />
+              <text
+                data-measure-label
+                dy="-8"
+                textAnchor="middle"
+                className="font-mono"
+                visibility="hidden"
+              >
+                {typeof measure.between?.distance === "number" &&
+                  `${formatLength(measure.between.distance)} mm`}
+              </text>
+            </g>
+          )}
         </svg>
         {isDrawing && <LassoLayer onComplete={finishLasso} />}
         {locked && stlBuffer && (
@@ -537,34 +642,71 @@ export function Viewport3D({
             <span>Tap to turn</span>
           </button>
         )}
-        {selecting && (
+        {(selecting !== undefined || !compact) && (
           <div className="viewport-tools">
-            <Tooltip
-              label={
-                isDrawing
-                  ? "Go back to turning the model"
-                  : (selecting.blockedReason ?? "Show the AI which part you mean")
-              }
-              {...(isDrawing && { shortcut: "Esc" })}
-              align="start"
-              side="bottom"
-            >
-              {(describedBy) => (
-                <button
-                  type="button"
-                  disabled={selecting.blockedReason !== null}
-                  aria-describedby={describedBy}
-                  onClick={() => setLassoHint(isDrawing ? null : LASSO_HINT)}
-                  className="btn bg-surface"
-                >
-                  {isDrawing ? "Cancel" : "Select part"}
-                </button>
-              )}
-            </Tooltip>
+            {selecting && (
+              <Tooltip
+                label={
+                  isDrawing
+                    ? "Go back to turning the model"
+                    : (selecting.blockedReason ?? "Show the AI which part you mean")
+                }
+                {...(isDrawing && { shortcut: "Esc" })}
+                align="start"
+                side="bottom"
+              >
+                {(describedBy) => (
+                  <button
+                    type="button"
+                    disabled={selecting.blockedReason !== null}
+                    aria-describedby={describedBy}
+                    onClick={() => {
+                      measure.setActive(false);
+                      setLassoHint(isDrawing ? null : LASSO_HINT);
+                    }}
+                    className="btn bg-surface"
+                  >
+                    {isDrawing ? "Cancel" : "Select part"}
+                  </button>
+                )}
+              </Tooltip>
+            )}
+            {!compact && (
+              <Tooltip
+                label="Click the model for sizes and distances"
+                {...(measure.active && { shortcut: "Esc" })}
+                align="start"
+                side="bottom"
+              >
+                {(describedBy) => (
+                  <button
+                    type="button"
+                    disabled={!stlBuffer}
+                    aria-pressed={measure.active}
+                    aria-describedby={describedBy}
+                    onClick={() => {
+                      setLassoHint(null);
+                      measure.setActive(!measure.active);
+                    }}
+                    className="btn bg-surface"
+                  >
+                    Measure
+                  </button>
+                )}
+              </Tooltip>
+            )}
             <p role="status" className="viewport-hint">
               {isDrawing && lassoHint}
             </p>
           </div>
+        )}
+        {measure.active && stlBuffer && (
+          <MeasurePanel
+            features={measure.features}
+            picks={measure.picks}
+            between={measure.between}
+            onPick={measure.pick}
+          />
         )}
         {problem && (
           <p role="alert" className="alert absolute inset-0 flex items-center justify-center p-8">
