@@ -10,3 +10,6 @@ dist/
 !.dev.vars.example
 cli/dist/
 .viewer-build/
+
+# Python
+__pycache__/

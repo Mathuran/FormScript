@@ -11,14 +11,17 @@ import {
 } from "./compute-budget";
 import { analyzeStl, parseConsole, readStats } from "./openscad-output";
 import { readPythonResult } from "./python-output";
+import { readStressReport } from "./stress";
 import type {
   Diagnostic,
   GeometryStats,
+  KernelRefusal,
   KernelRequest,
   KernelResult,
   RenderedView,
   ViewName,
 } from "../../lib/kernel";
+import type { StressRequest, StressResult } from "./stress";
 
 /** The image name in wrangler.jsonc's `containers[].images`. */
 const IMAGE = "kernel";
@@ -38,10 +41,16 @@ const CAMERA_ROTATION: Record<ViewName, string> = {
   right: "90,0,90",
 };
 
-const refuse = (
-  reason: Exclude<KernelResult, { ok: true } | { reason: "source" }>["reason"],
-  message: string,
-) => ({ ok: false, reason, message }) satisfies KernelResult;
+interface Refusal {
+  ok: false;
+  reason: KernelRefusal;
+  message: string;
+}
+const refuse = (reason: KernelRefusal, message: string): Refusal => ({
+  ok: false,
+  reason,
+  message,
+});
 
 class Timeout extends Error {}
 
@@ -84,8 +93,6 @@ export class CadKernel extends DurableObject<Env> {
   async compile(userId: string, modelKey: string, model: KernelRequest): Promise<KernelResult> {
     // The design file is not source code, so it never reaches the compiler.
     const request = { ...model, files: geometryFiles(model.files) };
-    const container = this.ctx.container;
-    if (!container) return refuse("unavailable", "Server compiles are not set up here.");
     const filesProblem = checkFiles(request.files, request.entry, request.language);
     if (filesProblem)
       return {
@@ -95,7 +102,65 @@ export class CadKernel extends DurableObject<Env> {
         log: "",
         compileMs: 0,
       };
+    return this.#metered(userId, modelKey, "The compile", (container, files, job, signal) =>
+      this.#compileIn(container, files, job, request, signal),
+    );
+  }
 
+  /**
+   * Estimates how one part bends and where it would break. It has the same limits, budget and
+   * time limit as a compile. Never throws for expected failures.
+   */
+  async stress(userId: string, modelKey: string, request: StressRequest): Promise<StressResult> {
+    return this.#metered(
+      userId,
+      modelKey,
+      "The stress test",
+      async (container, files, job, signal): Promise<StressResult> => {
+        const asKernel = { user: KERNEL_USER, signal };
+        await files.mkdir(job, { ...asKernel, recursive: true });
+        await files.writeFile(`${job}/part.stl`, new Uint8Array(request.stl), asKernel);
+        await files.writeFile(`${job}/request.json`, JSON.stringify(request.setup), asKernel);
+        const run = await this.#exec(container, job, signal, [
+          "/opt/build123d/bin/python",
+          "-I",
+          "/opt/formscript/run_stress.py",
+        ]);
+        if (run.exitCode >= 128) {
+          return refuse(
+            "crashed",
+            `The stress test was stopped (exit code ${run.exitCode}), most likely out of memory. Try a simpler part.`,
+          );
+        }
+        const json = await readOptional(files, `${job}/result.json`, asKernel);
+        const report = json ? readStressReport(new TextDecoder().decode(json)) : null;
+        if (!report) {
+          console.error("Unreadable stress result", run.output.slice(-2_000));
+          return refuse("crashed", "The stress test failed unexpectedly. Try again.");
+        }
+        if (!report.ok) return { ok: false, reason: "setup", message: report.message };
+        const picture = await readOptional(files, `${job}/stress.png`, asKernel);
+        const triangleStress = await readOptional(files, `${job}/stress.f32`, asKernel);
+        if (!picture || !triangleStress) {
+          return refuse("crashed", "The stress test returned no picture. Try again.");
+        }
+        return { ok: true, report, picture, triangleStress };
+      },
+    );
+  }
+
+  /**
+   * Runs one job in the user's container, in a folder of its own, within the limits on how many
+   * run at once, how many an hour, how long each takes and what a month may cost.
+   */
+  async #metered<T>(
+    userId: string,
+    modelKey: string,
+    what: string,
+    work: (container: Container, files: Files, job: string, signal: AbortSignal) => Promise<T>,
+  ): Promise<T | Refusal> {
+    const container = this.ctx.container;
+    if (!container) return refuse("unavailable", "Server compiles are not set up here.");
     // Claimed before the first await, so two calls cannot both see a free slot.
     if (this.#runningModels.has(modelKey)) {
       return refuse("busy", "This model is already compiling. Wait for that compile to finish.");
@@ -119,7 +184,7 @@ export class CadKernel extends DurableObject<Env> {
       const startedAt = Date.now();
       const wokeContainer = !container.running;
       try {
-        return await this.#run(container, request);
+        return await this.#run(container, what, work);
       } finally {
         const cost = compileCostMicroUsd(Date.now() - startedAt, wokeContainer);
         await settleCompute(this.env.DB, userId, month, cost);
@@ -143,7 +208,11 @@ export class CadKernel extends DurableObject<Env> {
     return true;
   }
 
-  async #run(container: Container, request: KernelRequest): Promise<KernelResult> {
+  async #run<T>(
+    container: Container,
+    what: string,
+    work: (container: Container, files: Files, job: string, signal: AbortSignal) => Promise<T>,
+  ): Promise<T | Refusal> {
     const image = container.images[IMAGE];
     if (image === undefined) return refuse("unavailable", "The kernel image is not configured.");
     if (!container.running) {
@@ -157,16 +226,13 @@ export class CadKernel extends DurableObject<Env> {
     const files = new Files(container);
     const job = `${WORK_ROOT}/${crypto.randomUUID()}`;
     try {
-      return await this.#compileIn(container, files, job, request, deadline);
+      return await work(container, files, job, deadline);
     } catch (error) {
       if (deadline.aborted || error instanceof Timeout) {
-        return refuse(
-          "timeout",
-          `The compile took longer than ${COMPILE_TIMEOUT_MS / 1000} seconds.`,
-        );
+        return refuse("timeout", `${what} took longer than ${COMPILE_TIMEOUT_MS / 1000} seconds.`);
       }
-      console.error("Kernel compile failed", error);
-      return refuse("crashed", "The compiler failed unexpectedly. Try again.");
+      console.error("Kernel job failed", what, error);
+      return refuse("crashed", `${what} failed unexpectedly. Try again.`);
     } finally {
       // Not tied to the deadline, so a timed-out job is still cleaned up.
       await files
