@@ -167,6 +167,7 @@ agent read, create, edit and fork any model the user owns. Nothing is shared bet
 | `set_params`    | Changes Customizer values without touching other code               |
 | `render`        | Pictures from up to four angles                                     |
 | `inspect`       | Bounding box, volume, triangle count, watertightness and parameters |
+| `stress_test`   | How far a part bends, peak stress and a safety factor               |
 | `history`       | Versions with author, message and check result                      |
 | `diff_versions` | Unified diff between two versions                                   |
 | `revert`        | Restores a version as a new version                                 |
@@ -350,6 +351,26 @@ report a curved JSCAD model as not watertight; slicers repair these. STL export 
 OpenSCAD; there is no STEP. The Studio's AI prompt still writes OpenSCAD, so JSCAD models, like
 build123d ones, are edited by agents or the CLI, which picks JSCAD for a folder of `.js` files with
 no `.scad` or `.py` files. The dashboard has a "New JSCAD model" starter.
+
+### Stress tests
+
+`stress_test` holds a part in one place, pushes on it in another and estimates how far it bends,
+where stress peaks and how close it is to breaking.
+[run_stress.py](containers/kernel/run_stress.py) runs in the kernel container on the part's mesh, so
+it works for all three kernels, and counts against the same budget and time limit as a compile. It
+fills the part with up to about 100,000 small bricks, solves them as a linear elastic solid with SciPy, and
+reads stress on the part's real surface.
+
+- It solves twice, the second time with bigger bricks. If peak stress is still rising, as at a sharp
+  inside corner, the result says so.
+- Walls thinner than one and a half bricks are refused with the thickness needed, not solved.
+- Material values and their data sheets are in [materials.ts](src/lib/materials.ts). Printed plastics
+  are weaker across their layers, so the layer direction matters.
+- Joints, impacts, tipping, infill and the part's own weight are left out, and every result says so.
+
+Its answers are checked against hand calculations in
+[test_stress.py](containers/kernel/test_stress.py), which needs only NumPy, SciPy and Pillow:
+`python containers/kernel/test_stress.py`.
 
 ### On phones
 

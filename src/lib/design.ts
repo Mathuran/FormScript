@@ -84,13 +84,23 @@ const region = z.union(
   { error: 'Use a side such as "+z", or a box: { "min": [x, y, z], "max": [x, y, z] }.' },
 );
 
-const stressTest = z.strictObject({
-  name,
-  part: name,
+/** What one stress test does to a part. The stress_test tool takes the same fields. */
+export const stressSetup = {
   material: z.enum(MATERIALS).optional(),
-  hold: region,
-  load: z.strictObject({ region, force: vector }),
-});
+  /** Everything held still: one region, or several, such as both ends of a shelf. */
+  hold: z.union([region, z.array(region).min(1).max(4)]),
+  /** The force, in newtons, is shared over the whole region. */
+  load: z.strictObject({
+    region,
+    force: vector.refine(
+      (force) => force.some((value) => value !== 0),
+      "Give a force in newtons, such as [0, 0, -10].",
+    ),
+  }),
+  /** The way printed layers are stacked. Prints are weakest pulled apart this way. */
+  layers: z.enum(["x", "y", "z"]).optional(),
+};
+const stressTest = z.strictObject({ name, part: name, ...stressSetup });
 
 const build = z.strictObject({
   steps: z

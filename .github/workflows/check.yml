@@ -21,3 +21,14 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm check:ci
+
+  stress:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      # The versions build123d 0.14.0 brings into the kernel image.
+      - run: pip install numpy==2.6.0 scipy==1.18.1 pillow==13.0.0
+      - run: python containers/kernel/test_stress.py
