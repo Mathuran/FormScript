@@ -25,7 +25,7 @@ lives in a section below.
   (`src/lib/mesh.ts`), whose triangle `i` is always STL facet `i`.
 - 2026-12-18 · PR 33 · Lint now fails on every `@ts-` suppression comment, on unhandled or misused
   promises, on `any` leaking from untyped values, and on deprecated APIs. `pnpm check:ci` runs on
-  every PR into `beta`.
+  every PR into `main`.
 
 ## Patterns to adopt
 

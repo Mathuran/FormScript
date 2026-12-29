@@ -2,9 +2,9 @@ name: Check
 
 on:
   pull_request:
-    branches: [beta]
+    branches: [main]
   push:
-    branches: [beta]
+    branches: [main]
 
 permissions:
   contents: read
