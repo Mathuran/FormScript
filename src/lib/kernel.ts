@@ -145,3 +145,15 @@ export function checkFiles(
   if (!(entry in files)) return `The entry file "${entry}" is not one of the files.`;
   return null;
 }
+
+const STL_HEADER = 84;
+const STL_TRIANGLE = 50;
+
+/** One part as a binary STL of its own. */
+export function partStl(stl: ArrayBuffer, part: PartInfo): ArrayBuffer {
+  const start = STL_HEADER + part.firstTriangle * STL_TRIANGLE;
+  const out = new Uint8Array(STL_HEADER + part.triangleCount * STL_TRIANGLE);
+  out.set(new Uint8Array(stl, start, part.triangleCount * STL_TRIANGLE), STL_HEADER);
+  new DataView(out.buffer).setUint32(80, part.triangleCount, true);
+  return out.buffer;
+}

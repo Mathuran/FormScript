@@ -19,7 +19,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { STLLoader } from "three/addons/loaders/STLLoader.js";
 import { formatLength, useMeasure } from "../hooks/useMeasure";
 import { useHighContrast } from "../lib/contrast-mode";
-import { meshFile } from "../lib/mesh-file";
+import { downloadFile, meshFile } from "../lib/mesh-file";
 import { describeView, summarizeFaces } from "../lib/selection";
 import { createMeasurer } from "../lib/viewport-measure";
 import { captureSelection, createPicker } from "../lib/viewport-pick";
@@ -430,16 +430,6 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement, markers: SV
       canvas.remove();
     },
   };
-}
-
-function downloadFile({ name, mimeType, bytes }: MeshFile) {
-  const url = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  link.click();
-  // Some browsers read the blob after click() returns.
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function compileLabel(compileMs: number | null, isCompiling: boolean) {

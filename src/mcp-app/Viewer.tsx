@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ParameterSliders } from "../components/ParameterSliders";
+import { BuildIt } from "./BuildIt";
 import { app, hostDownload, isNarrow, safeAreaStyle } from "./host";
 import { ModelView } from "./ModelView";
 import { useLiveModel } from "./useLiveModel";
@@ -11,18 +12,28 @@ interface ViewerProps {
   initial: ViewerModel;
   host: McpUiHostContext;
   theme: Theme;
+  /** Open on the build steps, as show_build_plan does. */
+  startWithBuild?: boolean;
   onToggleFullscreen: () => void;
 }
 
 /** One model, opened by show_model: a card in the chat, with sliders in fullscreen. */
-export function Viewer({ initial, host, theme, onToggleFullscreen }: ViewerProps) {
+export function Viewer({
+  initial,
+  host,
+  theme,
+  startWithBuild = false,
+  onToggleFullscreen,
+}: ViewerProps) {
   const live = useLiveModel<ViewerModel>("viewer");
   const { model, stl, shape, parameters, changed, busy, note, show } = live;
   const [saved, setSaved] = useState<string | null>(null);
+  const [building, setBuilding] = useState(startWithBuild);
 
   useEffect(() => {
     void show(initial);
-  }, [initial, show]);
+    setBuilding(startWithBuild);
+  }, [initial, startWithBuild, show]);
 
   if (!model) return <CardSkeleton />;
 
@@ -85,6 +96,41 @@ export function Viewer({ initial, host, theme, onToggleFullscreen }: ViewerProps
     </button>
   );
 
+  const onScreen = shape ?? model;
+  const { build } = onScreen;
+  if (building && build) {
+    return (
+      <main
+        className={`bg-surface ${fullscreen ? "flex h-dvh flex-col" : ""}`}
+        style={safeAreaStyle(host)}
+      >
+        <header className="border-line flex items-center gap-2 border-b px-3 py-2">
+          {title}
+          <button type="button" className="btn" onClick={() => setBuilding(false)}>
+            Back to 3D
+          </button>
+          {canFullscreen && (
+            <button type="button" className="btn" onClick={onToggleFullscreen}>
+              {fullscreen ? "Done" : "Expand"}
+            </button>
+          )}
+        </header>
+        {status}
+        <div className={fullscreen ? "min-h-0 flex-1" : ""}>
+          <BuildIt
+            stl={stl}
+            model={onScreen}
+            build={build}
+            previewing={changed}
+            theme={theme}
+            fill={fullscreen}
+          />
+        </div>
+      </main>
+    );
+  }
+  const buildButton = build && { onBuild: () => setBuilding(true) };
+
   if (fullscreen) {
     // The app's own room: sliders, the viewport's tools, and a way back to the chat.
     return (
@@ -106,7 +152,8 @@ export function Viewer({ initial, host, theme, onToggleFullscreen }: ViewerProps
           <div className="min-h-0">
             <ModelView
               stl={stl}
-              shape={shape ?? model}
+              shape={onScreen}
+              {...buildButton}
               isCompiling={busy}
               theme={theme}
               compact={isNarrow()}
@@ -129,7 +176,8 @@ export function Viewer({ initial, host, theme, onToggleFullscreen }: ViewerProps
     <div className="h-72 sm:h-96">
       <ModelView
         stl={stl}
-        shape={shape ?? model}
+        shape={onScreen}
+        {...buildButton}
         isCompiling={busy}
         tapToTurn
         compact

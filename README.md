@@ -186,6 +186,8 @@ agent read, create, edit and fork any model the user owns. Nothing is shared bet
 | `revert`             | Restores a version as a new version                                                   |
 | `stress_test`        | How far a part bends, peak stress and a safety factor                                 |
 | `check_printability` | Print problems and where they are: holes, bed fit, overhangs, thin walls, bed contact |
+| `set_build_plan`     | Writes the build steps and shopping list, checked against the design's parts          |
+| `show_build_plan`    | The steps in 3D with print files, or as text in hosts without views                   |
 | `export`             | A signed 3MF, STL or STEP download link, valid for an hour                            |
 
 Every edit makes a version labelled with the client's name ("Claude via MCP"), compiles it on the
@@ -397,6 +399,17 @@ report a curved JSCAD model as not watertight; slicers repair these. STL export 
 OpenSCAD; there is no STEP. The Studio's AI prompt still writes OpenSCAD, so JSCAD models, like
 build123d ones, are edited by agents or the CLI, which picks JSCAD for a folder of `.js` files with
 no `.scad` or `.py` files. The dashboard has a "New JSCAD model" starter.
+
+### Build steps
+
+`set_build_plan` stores steps and a shopping list in the `build` section of `formscript.json`, and
+refuses a step that names a part the compiled model does not have. It also stores a hash of the
+geometry files ([geometry-hash.ts](src/server/geometry-hash.ts)). When the hash no longer matches,
+the Build it view and `show_build_plan` say the steps may be out of date. Any edit to a geometry
+file changes the hash, even one that leaves the shape alone.
+
+[BuildIt.tsx](src/mcp-app/BuildIt.tsx) shows each step's parts highlighted, with earlier parts in
+place and later ones hidden, and cuts each part's 3MF and STL out of the model's mesh in the browser.
 
 ### Stress tests
 

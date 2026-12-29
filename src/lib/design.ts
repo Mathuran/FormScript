@@ -103,6 +103,14 @@ export const stressSetup = {
 const stressTest = z.strictObject({ name, part: name, ...stressSetup });
 
 const build = z.strictObject({
+  /**
+   * A hash of the geometry the steps were written for, set by set_build_plan. When it no longer
+   * matches, the steps may be out of date.
+   */
+  geometry: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/, "Leave this out. set_build_plan fills it in.")
+    .optional(),
   steps: z
     .array(
       z.strictObject({
@@ -175,6 +183,14 @@ export type Design = z.infer<typeof designSchema>;
 export type Joint = NonNullable<Design["joints"]>[number];
 export type StressTest = NonNullable<Design["stressTests"]>[number];
 export type BuildPlan = NonNullable<Design["build"]>;
+export type BuildStep = NonNullable<BuildPlan["steps"]>[number];
+export type BuildItem = NonNullable<BuildPlan["items"]>[number];
+
+/** What an agent writes in a build plan. set_build_plan adds the geometry hash. */
+export const buildPlanInput = {
+  steps: build.shape.steps.unwrap().min(1, "Give at least one step."),
+  items: build.shape.items.unwrap(),
+};
 
 export type DesignResult = { ok: true; design: Design } | { ok: false; error: string };
 

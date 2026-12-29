@@ -1,4 +1,4 @@
-import type { Joint, Material } from "./design";
+import type { BuildItem, BuildStep, Joint, Material } from "./design";
 import type { PartInfo } from "./kernel";
 import type { ScadParameter } from "./scad-params";
 
@@ -9,6 +9,17 @@ export const VIEWER_URI = "ui://formscript/viewer.html";
 export interface ViewerPart extends PartInfo {
   color?: string;
   material?: Material;
+  /** How many the finished design needs. One if absent. */
+  quantity?: number;
+}
+
+/** How to make the design, for the Build it view. */
+export interface ViewerBuild {
+  steps: Array<BuildStep>;
+  /** Things to buy. */
+  items: Array<BuildItem>;
+  /** The geometry has changed since the steps were written. */
+  outdated: boolean;
 }
 
 /** What show_model and preview_params hand to the viewer as structured content. */
@@ -25,6 +36,8 @@ export interface ViewerModel {
   parts: Array<ViewerPart>;
   /** From the design file. May name parts that the geometry no longer has. */
   joints: Array<Joint>;
+  /** Null when nobody has written build steps. */
+  build: ViewerBuild | null;
   /** Where the physics engine is served, for Try it. */
   physicsUrl: string;
   /** Why there is no mesh, such as compile errors. */
