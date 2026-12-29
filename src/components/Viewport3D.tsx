@@ -724,7 +724,7 @@ export function Viewport3D({
                       setLassoHint(null);
                       measure.setActive(!measure.active);
                     }}
-                    className="btn bg-surface"
+                    className={`btn ${measure.active ? "btn-tool" : ""} bg-surface`}
                   >
                     Measure
                   </button>

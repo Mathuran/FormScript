@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { buildJscad } from "../jscad";
 import { readMesh } from "../mesh";
-import { measureBetween, readFeatures } from ".";
 import { probe } from "./probe";
+import { measureBetween, readFeatures } from ".";
 import type { Mesh } from "../mesh";
 
 const HEADER = `const { primitives, booleans, transforms, extrusions, hulls } = require("@jscad/modeling");
@@ -67,8 +67,9 @@ describe("readFeatures", () => {
     );
     const { holes } = readFeatures(mesh);
     expect(holes).toHaveLength(1);
-    expect(holes[0]?.diameter).toBeCloseTo(5, 2);
-    expect(holes[0]?.length).toBeCloseTo(8, 2);
+    // JSCAD moves vertices onto a grid of about 0.0002 mm.
+    expect(Math.abs((holes[0]?.diameter ?? 0) - 5)).toBeLessThan(0.001);
+    expect(Math.abs((holes[0]?.length ?? 0) - 8)).toBeLessThan(0.001);
     expect(holes[0]?.through).toBe(true);
   });
 

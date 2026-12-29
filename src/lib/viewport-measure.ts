@@ -1,5 +1,6 @@
 import { Raycaster, Vector2, Vector3 } from "three";
 import { allFeatures, readFeatures } from "./measure";
+import { dot } from "./measure/vec";
 import { meshFromPositions } from "./mesh";
 import type { Feature, ModelFeatures, Target } from "./measure";
 import type { Vec3 } from "./selection";
@@ -9,6 +10,23 @@ import type { Mesh, PerspectiveCamera } from "three";
 const MAX_TRIANGLES = 250_000;
 /** A click this close to a corner, in CSS pixels, means the corner. */
 const SNAP_DISTANCE = 10;
+
+/** Faces that turn by less than this, such as a cone's flat sides, count as one surface. */
+const SMOOTH = Math.cos((25 * Math.PI) / 180);
+
+/** Whether three or more separate surfaces meet, as at the corner of a box but not on a rim. */
+function isCorner(meeting: Iterable<Feature>) {
+  let surfaces = 0;
+  const normals: Array<Vec3> = [];
+  for (const feature of meeting) {
+    if (feature.kind === "face") {
+      if (normals.some((normal) => dot(normal, feature.normal) > SMOOTH)) continue;
+      normals.push(feature.normal);
+    }
+    surfaces++;
+  }
+  return surfaces >= 3;
+}
 
 /** What a click landed on, and where. */
 export interface Picked {
@@ -32,7 +50,7 @@ export function createMeasurer(model: Mesh): Measurer | null {
   const features = readFeatures(mesh);
 
   const featureOf = new Map<number, Feature>();
-  /** The features that meet at each vertex. Three or more make a corner. */
+  /** The features that meet at each vertex. */
   const meeting = new Map<number, Set<Feature>>();
   for (const feature of allFeatures(features)) {
     for (const triangle of feature.triangleIds) {
@@ -59,7 +77,7 @@ export function createMeasurer(model: Mesh): Measurer | null {
       const projected = new Vector3();
       for (const triangle of feature.triangleIds) {
         for (const vertex of mesh.triangles.subarray(triangle * 3, triangle * 3 + 3)) {
-          if ((meeting.get(vertex)?.size ?? 0) < 3) continue;
+          if (!isCorner(meeting.get(vertex) ?? [])) continue;
           projected.fromArray(mesh.vertices, vertex * 3);
           const position = projected.toArray();
           projected.project(camera);

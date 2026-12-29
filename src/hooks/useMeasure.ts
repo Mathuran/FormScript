@@ -102,9 +102,14 @@ export function useMeasure(viewRef: RefObject<MeasurableView | null>, model: Arr
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [active]);
 
+  function toggle(on: boolean) {
+    setActive(on);
+    setPicked({ on: model, picks: NO_PICKS });
+  }
+
   return {
     active,
-    setActive,
+    setActive: toggle,
     /** Undefined until the model on screen has been read. */
     features: found?.on === model ? found.features : undefined,
     picks,

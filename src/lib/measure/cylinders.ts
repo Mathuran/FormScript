@@ -200,6 +200,8 @@ function grow(
   points: (facet: number) => Array<Vec3>,
   taken: ReadonlySet<number>,
   { first, second, axis, curve }: Seed,
+  /** Points on the curve from an earlier pass, which pin it down better than the seed's three. */
+  known: ReadonlyArray<Vec3> = [],
 ): Growth | null {
   const { facets, tolerance } = surface;
   const [one, two] = [facets[first], facets[second]];
@@ -207,7 +209,10 @@ function grow(
   const [u, v] = basis(axis);
   const frame: Frame = { axis, u, v };
   const shared = flatten(frame, curve[1]);
-  let circle = circleThrough(flatten(frame, curve[0]), shared, flatten(frame, curve[2]));
+  let circle =
+    known.length > 0
+      ? fitCircle(known.map((point) => flatten(frame, point)))
+      : circleThrough(flatten(frame, curve[0]), shared, flatten(frame, curve[2]));
   if (!circle || circle.radius < 50 * tolerance) return null;
 
   // Material on the inside of the curve means a post, outside means a hole.
@@ -272,6 +277,52 @@ function covered(ranges: Array<[from: number, to: number]>) {
 interface Found extends Growth {
   low: number;
   high: number;
+}
+
+/**
+ * Follows the same curve again from what the first pass learned. One short edge can be slightly off
+ * the axis, where rounding moved its ends. The edges of the whole curve average that out.
+ */
+function regrow(
+  surface: Surface,
+  points: (facet: number) => Array<Vec3>,
+  taken: ReadonlySet<number>,
+  seed: Seed,
+  { members, frame, circle }: Growth,
+): Growth | null {
+  let sum: Vec3 = [0, 0, 0];
+  for (const id of members.keys()) {
+    for (const [next, { from, to }] of surface.facets[id]?.neighbours ?? []) {
+      if (!members.has(next)) continue;
+      const edge = subtract(to, from);
+      const along = dot(edge, frame.axis);
+      if (length(cross(edge, frame.axis)) > Math.abs(along) * 0.01) continue;
+      sum = add(sum, scale(edge, Math.sign(along)));
+    }
+  }
+  const onCurve = [...members.keys()].flatMap((id) =>
+    points(id).filter((point) => {
+      const [x, y] = flatten(frame, point);
+      const away = Math.hypot(x - circle.centre[0], y - circle.centre[1]);
+      return Math.abs(away - circle.radius) < circle.radius * 2e-4 + surface.tolerance * 5;
+    }),
+  );
+  // Whichever axis keeps the points closest to one circle.
+  const miss = (axis: Vec3) => {
+    const [u, v] = basis(axis);
+    const flat = onCurve.map((point) => flatten({ axis, u, v }, point));
+    const fitted = fitCircle(flat);
+    if (!fitted) return Infinity;
+    const { centre, radius } = fitted;
+    return flat.reduce(
+      (worst, [x, y]) =>
+        Math.max(worst, Math.abs(Math.hypot(x - centre[0], y - centre[1]) - radius)),
+      0,
+    );
+  };
+  const average = unit(sum) ?? seed.axis;
+  const axis = miss(average) < miss(seed.axis) ? average : seed.axis;
+  return grow(surface, points, taken, { ...seed, axis }, onCurve);
 }
 
 /** Whether flat faces only happen to fit a circle. */
@@ -446,8 +497,9 @@ export function findCylinders(surface: Surface): Array<Cylinder> {
     const { first, second } = seed;
     if (taken.has(first) || taken.has(second) || wasRefused(first, second)) continue;
     if (!seed.isRim && startsRounderShape(seed)) continue;
-    const growth = grow(surface, points, taken, seed);
-    if (!growth || isUneven(growth)) continue;
+    const start = grow(surface, points, taken, seed);
+    if (!start || isUneven(start)) continue;
+    const growth = regrow(surface, points, taken, seed, start) ?? start;
     const { members, frame } = growth;
     // Slanted triangles on a cone can pass for a curve around an axis that is not there.
     const sides = [...members.values()].filter(({ isSide }) => isSide).length;

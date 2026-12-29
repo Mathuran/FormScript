@@ -402,6 +402,8 @@
     display: grid;
     gap: var(--bp-space-2);
     max-width: min(18rem, calc(100% - 2 * var(--bp-space-3)));
+    max-height: calc(100% - 3 * var(--bp-space-3) - var(--bp-target));
+    overflow: auto;
     padding: var(--bp-space-2) var(--bp-space-3);
     background-color: var(--bp-surface);
     border: var(--bp-border);

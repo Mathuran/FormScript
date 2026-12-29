@@ -5,7 +5,7 @@ import type { Vec3 } from "../lib/selection";
 import type { Picked } from "../lib/viewport-measure";
 
 /** More hole buttons than this would cover the model. */
-const MAX_HOLES = 8;
+const MAX_HOLES = 6;
 
 const formatPoint = (point: Vec3) => point.map(formatLength).join(", ");
 
@@ -48,14 +48,21 @@ function describeTarget(target: Target): { title: string; details: Array<string>
   }
 }
 
-function describeBetween({ distance, description, from, to, angle, edgeToEdge }: Measurement) {
+function describeBetween(
+  { distance, description, from, to, angle, edgeToEdge }: Measurement,
+  areBothRound: boolean,
+) {
   const details: Array<string> = [];
   if (distance === null) {
     const degrees = angle === undefined ? "" : `${formatLength(angle)}°`;
     return { title: `Angle ${degrees}`, details: ["Not parallel, so there is no one distance"] };
   }
   details.push(description.charAt(0).toUpperCase() + description.slice(1));
-  if (edgeToEdge !== undefined) details.push(`${formatLength(edgeToEdge)} mm from the edge`);
+  if (edgeToEdge !== undefined) {
+    details.push(
+      `${formatLength(edgeToEdge)} mm ${areBothRound ? "edge to edge" : "from the edge"}`,
+    );
+  }
   if (angle !== undefined) details.push(`${formatLength(angle)}° apart`);
   const offset = subtract(to, from).map(Math.abs);
   if (offset.filter((part) => part > 0.005).length > 1) {
@@ -80,7 +87,14 @@ export function MeasurePanel({ features, picks, between, onPick }: MeasurePanelP
   }
   if (!features) return null;
   const [first] = picks;
-  const reading = between ? describeBetween(between) : first ? describeTarget(first.target) : null;
+  const reading = between
+    ? describeBetween(
+        between,
+        picks.every(({ target }) => target.kind !== "face"),
+      )
+    : first
+      ? describeTarget(first.target)
+      : null;
   return (
     <div className="measure-panel">
       <div role="status">
@@ -93,7 +107,7 @@ export function MeasurePanel({ features, picks, between, onPick }: MeasurePanelP
           </>
         )}
         {!between && (
-          <p className="text-muted">
+          <p className={`text-muted ${first ? "max-sm:hidden" : ""}`}>
             {first
               ? "Click something else for the distance to it."
               : "Click a hole, a face or a corner."}
@@ -101,7 +115,7 @@ export function MeasurePanel({ features, picks, between, onPick }: MeasurePanelP
         )}
       </div>
       {features.holes.length > 0 && (
-        <ul aria-label="Holes" className="flex flex-wrap gap-1">
+        <ul aria-label="Holes" className="flex flex-wrap gap-1 max-sm:hidden">
           {features.holes.slice(0, MAX_HOLES).map((hole) => (
             <li key={hole.id}>
               <button
