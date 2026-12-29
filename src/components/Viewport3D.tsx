@@ -19,6 +19,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { STLLoader } from "three/addons/loaders/STLLoader.js";
 import { formatLength, useMeasure } from "../hooks/useMeasure";
 import { useHighContrast } from "../lib/contrast-mode";
+import { meshFile } from "../lib/mesh-file";
 import { describeView, summarizeFaces } from "../lib/selection";
 import { createMeasurer } from "../lib/viewport-measure";
 import { captureSelection, createPicker } from "../lib/viewport-pick";
@@ -26,6 +27,7 @@ import { LassoLayer } from "./LassoLayer";
 import { MeasurePanel } from "./MeasurePanel";
 import { Tooltip } from "./Tooltip";
 import type { MeasureOverlay } from "../hooks/useMeasure";
+import type { MeshFile, MeshFormat } from "../lib/mesh-file";
 import type { ModelSelection } from "../lib/selection";
 import type { Measurer, Picked } from "../lib/viewport-measure";
 import type { Lasso } from "../lib/viewport-pick";
@@ -124,6 +126,8 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement, markers: SV
   let measurer: Measurer | null | undefined;
   let onMeasure: ((picked: Picked | null) => void) | null = null;
   let press: { x: number; y: number } | null = null;
+  /** Triangles pointed out by something other than a selection, such as a print check. */
+  let pointedOut: ReadonlyArray<number> = [];
   let highlight: Mesh | null = null;
   let mesh: Mesh | null = null;
   let grid: GridHelper | null = null;
@@ -222,6 +226,7 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement, markers: SV
   function showSelections() {
     showHighlight([
       ...selections.flatMap(({ triangleIds }) => triangleIds),
+      ...pointedOut,
       ...measured.triangleIds,
     ]);
   }
@@ -356,6 +361,11 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement, markers: SV
       showSelections();
       requestDraw();
     },
+    pointOut(triangleIds: ReadonlyArray<number>) {
+      pointedOut = triangleIds;
+      showSelections();
+      requestDraw();
+    },
     /** Measures and photographs what is inside the outline, or returns null if nothing is. */
     select(lasso: Lasso): NewSelection | null {
       if (!mesh) return null;
@@ -422,11 +432,11 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement, markers: SV
   };
 }
 
-function downloadStl(stlBuffer: ArrayBuffer) {
-  const url = URL.createObjectURL(new Blob([stlBuffer], { type: "model/stl" }));
+function downloadFile({ name, mimeType, bytes }: MeshFile) {
+  const url = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = "model.stl";
+  link.download = name;
   link.click();
   // Some browsers read the blob after click() returns.
   setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -457,12 +467,22 @@ interface Viewport3DProps {
   compact?: boolean;
   /** Change it when the colour tokens change, such as a host's light or dark theme. */
   colorScheme?: string;
-  /** Saves the mesh another way, where a download link cannot, such as inside a chat app. */
-  onDownload?: (stl: ArrayBuffer) => void;
+  /** Names the downloaded files. */
+  title?: string;
+  /** Saves a file another way, where a download link cannot, such as inside a chat app. */
+  onDownload?: (file: MeshFile) => void;
+  /** Triangles of `stlBuffer` to highlight. */
+  highlight?: ReadonlyArray<number>;
 }
 
 const NO_SELECTIONS: ReadonlyArray<ModelSelection> = [];
+const NO_TRIANGLES: ReadonlyArray<number> = [];
 const LASSO_HINT = "Draw around the part you mean";
+
+const DOWNLOADS: ReadonlyArray<{ format: MeshFormat; label: string }> = [
+  { format: "3mf", label: "For 3D printing: opens in your slicer at the right size" },
+  { format: "stl", label: "The mesh, for any 3D program" },
+];
 
 /** Fills its parent, which must have a height. */
 export function Viewport3D({
@@ -473,7 +493,9 @@ export function Viewport3D({
   tapToTurn = false,
   compact = false,
   colorScheme,
-  onDownload = downloadStl,
+  title = "model",
+  onDownload = downloadFile,
+  highlight = NO_TRIANGLES,
 }: Viewport3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const axesRef = useRef<SVGSVGElement>(null);
@@ -524,6 +546,11 @@ export function Viewport3D({
     viewportRef.current?.setSelections(selections);
   }, [selections]);
 
+  // After the model above, since these are its triangles.
+  useEffect(() => {
+    viewportRef.current?.pointOut(highlight);
+  }, [highlight, stlBuffer]);
+
   // Touch screens only: a mouse or trackpad never scrolls the page by dragging.
   useEffect(() => {
     if (!tapToTurn) return;
@@ -561,6 +588,15 @@ export function Viewport3D({
   }, [highContrast, colorScheme]);
 
   const measure = useMeasure(viewportRef, stlBuffer);
+
+  async function download(format: MeshFormat) {
+    if (!stlBuffer) return;
+    try {
+      onDownload(await meshFile(stlBuffer, format, title));
+    } catch {
+      setProblem(`The .${format.toUpperCase()} file could not be made.`);
+    }
+  }
 
   function finishLasso(lasso: Lasso) {
     try {
@@ -755,19 +791,21 @@ export function Viewport3D({
                 </button>
               )}
             </Tooltip>
-            <Tooltip label="Save the model for 3D printing" align="end">
-              {(describedBy) => (
-                <button
-                  type="button"
-                  disabled={!stlBuffer}
-                  aria-describedby={describedBy}
-                  onClick={() => stlBuffer && onDownload(stlBuffer)}
-                  className="btn"
-                >
-                  Download .STL
-                </button>
-              )}
-            </Tooltip>
+            {DOWNLOADS.map(({ format, label }) => (
+              <Tooltip key={format} label={label} align="end">
+                {(describedBy) => (
+                  <button
+                    type="button"
+                    disabled={!stlBuffer}
+                    aria-describedby={describedBy}
+                    onClick={() => void download(format)}
+                    className="btn"
+                  >
+                    Download .{format.toUpperCase()}
+                  </button>
+                )}
+              </Tooltip>
+            ))}
           </div>
         </div>
       )}

@@ -328,7 +328,7 @@ function isStripOfRounderShape(
     for (const [next, border] of facet.neighbours) {
       const direction = unit(subtract(border.to, border.from));
       if (strip.has(next) || !direction) continue;
-      if (Math.abs(dot(direction, axis)) > 0.9) continue;
+      if (Math.abs(dot(direction, axis)) > 0.999) continue;
       total += border.length;
       const turn = dot(facet.normal, surface.facets[next]?.normal ?? facet.normal);
       if (turn > SMOOTH) smooth += border.length;

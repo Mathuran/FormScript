@@ -126,7 +126,14 @@ async function compile({ id, scadCode }: CompileRequest) {
     }
     instance.FS.writeFile(INPUT, scadCode);
     // This build selects Manifold with --backend; it rejects the older --enable=manifold.
-    const exitCode = instance.callMain([INPUT, "-o", OUTPUT, "--backend=manifold"]);
+    const exitCode = instance.callMain([
+      INPUT,
+      "-o",
+      OUTPUT,
+      // Binary, like the server: exact 32-bit coordinates, and what readMesh in lib/mesh.ts reads.
+      "--export-format=binstl",
+      "--backend=manifold",
+    ]);
     const compileMs = performance.now() - startedAt;
 
     const bytes =

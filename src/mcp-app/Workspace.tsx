@@ -740,7 +740,7 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
     );
   }
 
-  const download = hostDownload(model.title);
+  const download = hostDownload();
   const currentFile = file ?? model.entryFile;
   const source = drafts[currentFile] ?? model.files[currentFile] ?? "";
   const tabs: Array<Tab> = model.readOnly
@@ -807,6 +807,7 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
             isCompiling={busy || opening !== null}
             colorScheme={theme}
             compact={isNarrow()}
+            title={model.title}
             {...(download && { onDownload: download })}
           />
         </div>

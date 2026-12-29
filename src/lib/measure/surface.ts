@@ -76,6 +76,8 @@ export function readSurface(mesh: Mesh): Surface {
   const { min, max } = mesh.bounds;
   const reach = Math.max(...[min, max].flatMap(({ x, y, z }) => [x, y, z].map(Math.abs)));
   const tolerance = 2e-5 + reach * 1e-6;
+  // JSCAD moves vertices onto a fine grid, which bends flat faces by about this much.
+  const bend = tolerance * 10;
   const across = findAcross(mesh);
 
   const normals: Array<Vec3> = [];
@@ -118,7 +120,8 @@ export function readSurface(mesh: Mesh): Surface {
         const turn = dot(normals[next] ?? normal, normal);
         if (thin[next] ? turn < 0 : turn < FLAT) continue;
         const flat = cornersOf(mesh, next).every(
-          (vertex) => Math.abs(dot(subtract(vertex, point), normal)) <= tolerance,
+          (vertex) =>
+            Math.abs(dot(subtract(vertex, point), normal)) <= (thin[next] ? tolerance : bend),
         );
         if (!flat) continue;
         facetOf[next] = index;

@@ -27,9 +27,13 @@ const safeName = (title: string) =>
     .replace(/\s+/g, "-")
     .slice(0, 80) || "model";
 
-export type ExportFormat = "stl" | "step";
+export type ExportFormat = "stl" | "3mf" | "step";
 
-const CONTENT_TYPES: Record<ExportFormat, string> = { stl: "model/stl", step: "model/step" };
+const CONTENT_TYPES: Record<ExportFormat, string> = {
+  stl: "model/stl",
+  "3mf": "model/3mf",
+  step: "model/step",
+};
 
 /** Stores an export and returns a link to it that works for EXPORT_LINK_TTL_MS. */
 export async function storeExport(

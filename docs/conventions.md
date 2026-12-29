@@ -20,6 +20,9 @@ Keep each entry to a few lines with file paths. The scheduled code quality agent
 Newest first, as `date · PR · message`. Delete a notice after 30 days, or sooner once its content
 lives in a section below.
 
+- 2026-12-29 · Print checks · Tests run with Vitest: put `*.test.ts` beside the code in `src/` and run
+  `pnpm test`. CI runs them on every PR into `beta`. Read compiled geometry with `readMesh`
+  (`src/lib/mesh.ts`), whose triangle `i` is always STL facet `i`.
 - 2026-12-18 · PR 33 · Lint now fails on every `@ts-` suppression comment, on unhandled or misused
   promises, on `any` leaking from untyped values, and on deprecated APIs. `pnpm check:ci` runs on
   every PR into `beta`.
