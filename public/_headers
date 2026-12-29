@@ -1,0 +1,6 @@
+# Cloudflare static asset headers. See src/workers/jscad.worker.ts: the JSCAD worker runs model
+# code, which may be someone else's on a shared page, so its script gets a policy with no
+# network access and no further scripts, not even this site's. 'unsafe-eval' is how the worker
+# runs the model.
+/assets/jscad.worker-*
+  Content-Security-Policy: default-src 'none'; script-src 'unsafe-eval'

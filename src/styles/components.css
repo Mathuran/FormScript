@@ -394,6 +394,27 @@
     pointer-events: auto;
   }
 
+  /* Covers a locked view: drags scroll the page through it, and a tap unlocks turning. */
+  .viewport-unlock {
+    position: absolute;
+    inset: 0;
+    z-index: var(--bp-z-panel);
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding-bottom: var(--bp-space-3);
+    background: transparent;
+    touch-action: pan-y pinch-zoom;
+  }
+
+  .viewport-unlock > span {
+    padding: var(--bp-space-1) var(--bp-space-3);
+    background-color: var(--bp-surface);
+    border: 1px solid var(--bp-line-control);
+    border-radius: var(--bp-radius);
+    font-size: var(--bp-text-sm);
+  }
+
   .viewport-hint {
     padding: var(--bp-space-1) var(--bp-space-2);
     background-color: var(--bp-surface);

@@ -14,22 +14,39 @@
     "cf-typegen": "wrangler types",
     "lint": "eslint . --max-warnings=0",
     "format": "prettier --write .",
-    "check": "pnpm format && pnpm lint && tsc --noEmit",
+    "format:check": "prettier --check .",
+    "typecheck": "tsc --noEmit && tsc -p cli --noEmit",
+    "check": "pnpm format && pnpm lint && pnpm typecheck",
+    "check:ci": "pnpm format:check && pnpm lint && pnpm typecheck",
+    "cli:build": "tsc -p cli",
+    "build:viewer": "vite build --config vite.viewer.config.ts && node --experimental-strip-types scripts/embed-viewer.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
+    "vendor:bosl2": "node --experimental-strip-types scripts/vendor-bosl2.ts",
     "db:seed": "node --experimental-strip-types scripts/seed-account.ts"
   },
   "dependencies": {
+    "@better-auth/api-key": "1.7.30",
+    "@better-auth/cimd": "1.7.30",
+    "@better-auth/mcp": "1.7.30",
+    "@better-auth/oauth-provider": "1.7.30",
+    "@cloudflare/sandbox": "1.0.3",
     "@fontsource/ibm-plex-mono": "^5.3.2",
     "@fontsource/ibm-plex-sans": "^5.3.1",
+    "@jscad/modeling": "2.13.0",
+    "@modelcontextprotocol/client": "2.5.0",
+    "@modelcontextprotocol/core": "2.5.0",
+    "@modelcontextprotocol/ext-apps": "2.0.4",
+    "@modelcontextprotocol/server": "2.5.0",
     "@tanstack/react-router": "^1.171.0",
     "@tanstack/react-start": "^1.170.1",
     "better-auth": "^1.7.30",
     "drizzle-orm": "^0.45.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "three": "^0.187.0"
+    "three": "^0.187.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^1.72.1",
@@ -48,6 +65,7 @@
     "tailwindcss": "^4.3.5",
     "typescript": "~6.0.3",
     "vite": "^8.4.2",
+    "vite-plugin-singlefile": "2.3.4",
     "wrangler": "4.171.0"
   }
 }

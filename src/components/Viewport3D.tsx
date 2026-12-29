@@ -231,6 +231,14 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement, markers: SV
 
   return {
     /**
+     * Turning on or off. Off, touches pass through to the page, so a phone can scroll past the
+     * view, as in a chat.
+     */
+    setTurning(enabled: boolean) {
+      controls.enabled = enabled;
+      canvas.style.touchAction = enabled ? "none" : "pan-y pinch-zoom";
+    },
+    /**
      * Replaces the model and returns its triangle count. Throws if the STL cannot be parsed,
      * leaving the viewport empty.
      */
@@ -354,13 +362,33 @@ interface Viewport3DProps {
     /** Why nothing can be selected right now, or null if it can. */
     blockedReason: string | null;
   };
+  /**
+   * On touch screens, ignore touches until the user taps the view, so the page around it still
+   * scrolls. For views inside a scrolling page, such as a chat.
+   */
+  tapToTurn?: boolean;
+  /** Leaves out the status bar and its tools, for a small card. */
+  compact?: boolean;
+  /** Change it when the colour tokens change, such as a host's light or dark theme. */
+  colorScheme?: string;
+  /** Saves the mesh another way, where a download link cannot, such as inside a chat app. */
+  onDownload?: (stl: ArrayBuffer) => void;
 }
 
 const NO_SELECTIONS: ReadonlyArray<ModelSelection> = [];
 const LASSO_HINT = "Draw around the part you mean";
 
 /** Fills its parent, which must have a height. */
-export function Viewport3D({ stlBuffer, compileMs, isCompiling, selecting }: Viewport3DProps) {
+export function Viewport3D({
+  stlBuffer,
+  compileMs,
+  isCompiling,
+  selecting,
+  tapToTurn = false,
+  compact = false,
+  colorScheme,
+  onDownload = downloadStl,
+}: Viewport3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const axesRef = useRef<SVGSVGElement>(null);
   const markersRef = useRef<SVGSVGElement>(null);
@@ -374,6 +402,8 @@ export function Viewport3D({ stlBuffer, compileMs, isCompiling, selecting }: Vie
   /** What to tell the user while they draw an outline, or null when they are not drawing one. */
   const [lassoHint, setLassoHint] = useState<string | null>(null);
   const isDrawing = lassoHint !== null && selecting?.blockedReason === null;
+  /** Locked while a touch-screen user scrolls past a `tapToTurn` view. */
+  const [locked, setLocked] = useState(false);
 
   // The effects below run in order, so the viewport exists before the model and mode are applied.
   useEffect(() => {
@@ -408,6 +438,20 @@ export function Viewport3D({ stlBuffer, compileMs, isCompiling, selecting }: Vie
     viewportRef.current?.setSelections(selections);
   }, [selections]);
 
+  // Touch screens only: a mouse or trackpad never scrolls the page by dragging.
+  useEffect(() => {
+    if (!tapToTurn) return;
+    const coarse = window.matchMedia("(pointer: coarse)");
+    const update = () => setLocked(coarse.matches);
+    update();
+    coarse.addEventListener("change", update);
+    return () => coarse.removeEventListener("change", update);
+  }, [tapToTurn]);
+
+  useEffect(() => {
+    viewportRef.current?.setTurning(!locked);
+  }, [locked]);
+
   // Outlines select solid faces, so show them solid while one is being drawn.
   useEffect(() => {
     viewportRef.current?.setWireframe(wireframe && !isDrawing);
@@ -428,7 +472,7 @@ export function Viewport3D({ stlBuffer, compileMs, isCompiling, selecting }: Vie
 
   useEffect(() => {
     viewportRef.current?.refreshColors();
-  }, [highContrast]);
+  }, [highContrast, colorScheme]);
 
   function finishLasso(lasso: Lasso) {
     try {
@@ -483,6 +527,16 @@ export function Viewport3D({ stlBuffer, compileMs, isCompiling, selecting }: Vie
           ))}
         </svg>
         {isDrawing && <LassoLayer onComplete={finishLasso} />}
+        {locked && stlBuffer && (
+          <button
+            type="button"
+            className="viewport-unlock"
+            onClick={() => setLocked(false)}
+            aria-label="Turn the model: tap, then drag to turn and pinch to zoom"
+          >
+            <span>Tap to turn</span>
+          </button>
+        )}
         {selecting && (
           <div className="viewport-tools">
             <Tooltip
@@ -518,61 +572,63 @@ export function Viewport3D({ stlBuffer, compileMs, isCompiling, selecting }: Vie
           </p>
         )}
       </div>
-      <div className="statusbar">
-        <dl className="flex gap-6 font-mono">
-          <div className="flex items-baseline gap-2">
-            <dt className="label">Compile</dt>
-            <dd className={`min-w-[10ch] ${isCompiling ? "text-accent animate-pulse" : ""}`}>
-              {compileLabel(compileMs, isCompiling)}
-            </dd>
+      {!compact && (
+        <div className="statusbar">
+          <dl className="flex gap-6 font-mono">
+            <div className="flex items-baseline gap-2">
+              <dt className="label">Compile</dt>
+              <dd className={`min-w-[10ch] ${isCompiling ? "text-accent animate-pulse" : ""}`}>
+                {compileLabel(compileMs, isCompiling)}
+              </dd>
+            </div>
+            <div className="flex items-baseline gap-2">
+              <dt className="label">Triangles</dt>
+              <dd className="min-w-[6ch]">{triangles?.toLocaleString("en-US") ?? "–"}</dd>
+            </div>
+          </dl>
+          <div className="flex flex-wrap gap-2 sm:ml-auto">
+            <Tooltip label="Show or hide the drafting grid">
+              {(describedBy) => (
+                <button
+                  type="button"
+                  aria-pressed={showGrid}
+                  aria-describedby={describedBy}
+                  onClick={() => setShowGrid((current) => !current)}
+                  className="btn btn-tool"
+                >
+                  Grid
+                </button>
+              )}
+            </Tooltip>
+            <Tooltip label="Show the triangle edges">
+              {(describedBy) => (
+                <button
+                  type="button"
+                  aria-pressed={wireframe}
+                  aria-describedby={describedBy}
+                  onClick={() => setWireframe((current) => !current)}
+                  className="btn btn-tool"
+                >
+                  Wireframe
+                </button>
+              )}
+            </Tooltip>
+            <Tooltip label="Save the model for 3D printing" align="end">
+              {(describedBy) => (
+                <button
+                  type="button"
+                  disabled={!stlBuffer}
+                  aria-describedby={describedBy}
+                  onClick={() => stlBuffer && onDownload(stlBuffer)}
+                  className="btn"
+                >
+                  Download .STL
+                </button>
+              )}
+            </Tooltip>
           </div>
-          <div className="flex items-baseline gap-2">
-            <dt className="label">Triangles</dt>
-            <dd className="min-w-[6ch]">{triangles?.toLocaleString("en-US") ?? "–"}</dd>
-          </div>
-        </dl>
-        <div className="flex flex-wrap gap-2 sm:ml-auto">
-          <Tooltip label="Show or hide the drafting grid">
-            {(describedBy) => (
-              <button
-                type="button"
-                aria-pressed={showGrid}
-                aria-describedby={describedBy}
-                onClick={() => setShowGrid((current) => !current)}
-                className="btn btn-tool"
-              >
-                Grid
-              </button>
-            )}
-          </Tooltip>
-          <Tooltip label="Show the triangle edges">
-            {(describedBy) => (
-              <button
-                type="button"
-                aria-pressed={wireframe}
-                aria-describedby={describedBy}
-                onClick={() => setWireframe((current) => !current)}
-                className="btn btn-tool"
-              >
-                Wireframe
-              </button>
-            )}
-          </Tooltip>
-          <Tooltip label="Save the model for 3D printing" align="end">
-            {(describedBy) => (
-              <button
-                type="button"
-                disabled={!stlBuffer}
-                aria-describedby={describedBy}
-                onClick={() => stlBuffer && downloadStl(stlBuffer)}
-                className="btn"
-              >
-                Download .STL
-              </button>
-            )}
-          </Tooltip>
         </div>
-      </div>
+      )}
     </div>
   );
 }

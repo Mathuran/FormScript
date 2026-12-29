@@ -18,8 +18,8 @@ FormScript narrows both:
 - **The compiler is the check.** Every generated model is compiled in your browser with OpenSCAD
   WebAssembly. If it fails, the compiler's `stderr` goes back to the model for a fix.
 
-This limits hallucinations rather than removing them: code that compiles can still be the wrong
-shape. The roadmap's visual validation addresses that gap.
+- **Pictures are the second check.** Code that compiles can still be the wrong shape, so a vision
+  model looks at renders of the result next to your request and sends what it finds back for a fix.
 
 ## 2. Implemented architecture
 
@@ -29,6 +29,8 @@ prompt ──► server function (Workers) ──► OpenRouter ──► { titl
              ┌──────────────── stderr, up to 2 repairs ◄──────┤
              ▼                                                ▼
 sliders ◄── parameter scanner ◄── scadCode ──► Web Worker (OpenSCAD WASM) ──► STL ──► Three.js
+                                                              ▲                        │
+                                     issues, 1 revision ──────┴── vision model ◄── 4 renders
 ```
 
 ### Full-stack TypeScript on the edge
@@ -79,8 +81,322 @@ JSON schema. [useAiCad.ts](src/hooks/useAiCad.ts) compiles the result and, if Op
 sends the code and `stderr` back, at most twice. Failures that changing code cannot fix, such as the
 compiler not loading, are not retried.
 
+### Visual validation
+
+Code that compiles can still be the wrong shape: a missing hole, three ribs instead of four, a
+70 mm part that should be 50. After a model compiles, [model-views.ts](src/lib/model-views.ts)
+renders it offscreen with Three.js from four sides (isometric, front, right, top), with orthographic
+cameras on white and dark edge lines so proportions read true. The pictures, the measured bounding
+box, the code and the prompts behind the model go to a vision model
+([visual-check.ts](src/server/visual-check.ts)), which answers with a strict JSON verdict:
+whether it matches, a one-line note for the user, and concrete issues.
+
+Issues go back to the generator as a `revise` request, once, then the result is compiled (with the
+usual compiler repairs) and checked again. If the revision does not compile, the checked model comes
+back. The prompt bar shows the verdict: passed, fixed after the check, or the issues still seen. A
+check that cannot run, such as when the budget is spent, never undoes a model that compiled.
+
+The check is on by default and can be turned off with the "Visual check" box next to Generate. It
+reports only problems it can see or measure against the request, not style choices. Each check is
+one more AI request against the same budget.
+
 Spending is capped at $20 per user in total. Each request reserves its worst-case cost in a single
 SQL statement, then settles to the real cost, so parallel requests cannot pass the cap together.
+
+### Server compiles in a container
+
+Agents have no browser, so models also compile on the server. Each user gets one `CadKernel`
+Durable Object ([cad-kernel.ts](src/server/kernel/cad-kernel.ts)) that owns a Cloudflare Container
+running native OpenSCAD, build123d and JSCAD ([Dockerfile](containers/kernel/Dockerfile)). A compile takes
+a set of source files and an entry file, and returns a binary STL, geometry stats (bounding box, volume,
+triangle count, manifold check), errors and warnings with file and line numbers, and optional PNG
+views. The contract lives in [kernel.ts](src/lib/kernel.ts), so other modeling languages can be added
+behind it. A compile that meets another compile of the same model waits for it, up to a minute,
+rather than failing.
+
+The browser's WASM build is unchanged and still gives the instant preview. When a model is saved,
+the Studio also compiles it on the server and shows the result next to "Saved".
+
+| Limit                  | Value                                                 |
+| ---------------------- | ----------------------------------------------------- |
+| Container              | `standard-1` (1/2 vCPU, 4 GiB), no network access     |
+| Sleep                  | After 2 idle minutes                                  |
+| Compile timeout        | 60 seconds, renders included                          |
+| Concurrent compiles    | 1 per model, 2 per user                               |
+| Compile rate           | 120 per user per hour                                 |
+| Monthly compute budget | $1 per user, reserved then settled like the AI budget |
+| Source size            | 20 files of up to 60,000 characters                   |
+
+Compiles run as an unprivileged user inside the container, in a fresh directory that is deleted
+afterwards.
+
+### Workspaces and versions
+
+A model is a set of files (`model_files`) with an entry file, and every change is a numbered version
+(`model_versions`) holding all the files, who made it ("Studio", or an agent such as "Claude via
+MCP"), a message, and the server check of that version.
+
+One `ModelWorkspace` Durable Object per model ([model-workspace.ts](src/server/workspace/model-workspace.ts))
+is the only writer. It applies changes in order in one D1 batch, compiles each new version on the
+owner's kernel, and sends every version and check over a WebSocket at
+`/api/models/<id>/live` to the Studio tabs that have the model open. A tab with no unsaved changes
+loads an agent's edit straight away; otherwise it offers to load it.
+
+The Studio's History panel lists versions and restores any of them as a new version, so nothing is
+lost. Titles and prompt history are not versioned.
+
+### Agents over MCP
+
+`/mcp` is a remote MCP server (Streamable HTTP) for Claude, ChatGPT, Gemini, Cursor and any other
+MCP client. Add `https://<your FormScript host>/mcp` as a custom connector; the client discovers the
+sign-in through `/.well-known/oauth-protected-resource/mcp` and opens FormScript's login and
+consent pages.
+
+Better Auth is the OAuth 2.1 authorization server (`@better-auth/mcp`): PKCE, dynamic client
+registration, Client ID Metadata Documents, refresh tokens and revocation, all stored in D1.
+Access tokens are JWTs for the `/mcp` audience and must carry the `models` scope, which lets the
+agent read, create, edit and fork any model the user owns. Nothing is shared between users.
+
+| Tool            | What it does                                                        |
+| --------------- | ------------------------------------------------------------------- |
+| `list_models`   | The user's models, newest first                                     |
+| `create_model`  | Creates and compiles a model from one or several files              |
+| `fork_model`    | Copies a model and all its files                                    |
+| `read_file`     | A file with line numbers, the file list and the Customizer values   |
+| `edit_file`     | Replaces text, rewrites, deletes or adds a file, or changes entry   |
+| `set_params`    | Changes Customizer values without touching other code               |
+| `render`        | Pictures from up to four angles                                     |
+| `inspect`       | Bounding box, volume, triangle count, watertightness and parameters |
+| `history`       | Versions with author, message and check result                      |
+| `diff_versions` | Unified diff between two versions                                   |
+| `revert`        | Restores a version as a new version                                 |
+| `export`        | A signed STL download link, valid for an hour                       |
+
+Every edit makes a version labelled with the client's name ("Claude via MCP"), compiles it on the
+user's kernel and returns diagnostics with line numbers, stats and a preview, so agents rarely need
+a separate render. The Studio sees the edits live. STL exports are kept in R2 (`EXPORTS`).
+
+### 3D viewer in the chat (MCP App)
+
+`show_model` carries an [MCP App](https://modelcontextprotocol.io/docs/extensions/apps): hosts
+such as Claude, ChatGPT and VS Code render `ui://formscript/viewer.html` inline, with the Studio's
+Three.js viewport and sliders. Moving a slider calls `preview_params` (visible to the view only),
+which compiles the values without saving and returns a signed mesh link; the view tells the agent
+what the user is trying through `updateModelContext`, and the owner can save the values as a new
+version. Its CSP allows network requests to this server only.
+
+The view lives in [src/mcp-app](src/mcp-app) and is built into one inline HTML file, embedded in the
+Worker as `src/server/mcp/viewer.gen.ts`. Run `pnpm build:viewer` after changing it or the
+components it uses.
+
+The viewer follows the hosts' design rules. Inline it is a card that sizes to its content with two
+actions, "Open in FormScript" and "Adjust" (or "Expand" for a model without sliders), and no
+scrolling of its own; the sliders, the Grid, Wireframe and Download tools and "Save as new version"
+live in fullscreen, inside the host's safe-area insets. Hosts without fullscreen get the sliders in
+the card. It takes the host's light or dark theme, colours and fonts from the host context
+(`applyHostStyleVariables`), falling back to FormScript's own light and dark palettes, shows a
+skeleton until the model arrives, and uses 44px tap targets on touch screens. On phones the 3D view
+ignores touches until tapped ("Tap to turn"), so the chat still scrolls past it. In ChatGPT,
+unsaved slider values are kept with `window.openai.setWidgetState`. The Studio's viewport is
+unchanged.
+
+### Workspace app in the chat
+
+`open_workspace` opens the whole workspace as an MCP App (`ui://formscript/workspace.html`, the same
+page as the viewer): the user's library, and for each model its 3D view, sliders, code, versions and
+sharing, with New model and Fork. Inline it is a short card that leads into fullscreen; Claude opens
+it beside the chat (`preferredDisplayMode: "fullscreen"`). The tool carries a global entry point
+(`_meta["openai/ui"].entrypoints`), so Claude can list FormScript on its Artifacts page for people
+to open and pin without asking, once the connector is Verified or added as a custom connector. All
+inputs are optional so it opens with `{}`.
+
+The view does its work with the server's own tools (`edit_file`, `set_params`, `revert`,
+`share_model`, `fork_model`, `create_model`) plus two that only views can call, `workspace_library`
+and `workspace_model`. Calls from the view do not prompt the user. When a model is open the view
+tells the agent which one through `updateModelContext`. Downloads go through the host's
+`downloadFile`, since the sandbox blocks download links.
+
+While the workspace is open it works with the agent live. It offers app tools, registered in the view
+with `onlisttools`/`oncalltool`: `get_workspace_view`, `open_model_in_workspace`,
+`show_workspace_panel` and `try_slider_values` (previews without saving; the user saves). Their
+definitions never change, so an "Always allow" the user saves keeps holding. The view also follows
+versions saved elsewhere, by the agent, the Studio or the CLI: it checks `workspace_head` every 4
+seconds while visible (every 15 after two quiet minutes) and reloads, or, when the user has unsaved
+slider values or code, offers "Load it" instead of replacing their work. Polling goes through the
+host's tool calls because the sandboxed view has no session cookie for the Studio's WebSocket.
+
+#### The Studio inside the workspace
+
+For their own models the workspace has a **Studio** button that frames the real Studio, with the AI
+prompt bar and part selection, inside the chat app. The workspace resource declares this site in
+`_meta.ui.csp.frameDomains` and sets `_meta.ui.domain` to Claude's sandbox host for this server (the
+first 32 hex characters of the SHA-256 of the MCP URL, under `claudemcpcontent.com`). Every HTML page
+answers with `Content-Security-Policy: frame-ancestors 'self' https://claude.ai https://<that host>`
+(plus local origins on a local server), so nobody else can frame the site.
+
+Sign-in: the view calls `studio_sign_in`, a view-only tool that stores the hash of a random token for
+60 seconds. It frames `/embed/studio?model=…`, which announces itself, receives the token by
+`postMessage` from a trusted parent origin, and trades it once at `POST /api/auth/embed/sign-in` for
+a 12-hour session cookie marked `SameSite=None; Secure; Partitioned`. That cookie exists only inside
+the chat app's frame, never on the site itself. Framed, the Studio hides Settings and Sign Out.
+
+Where it works: Claude loads an embedded site only for a Verified directory listing that allows its
+origin, or for custom connectors in some organizations after the user allows it. Where the host
+reports that it blocked the origin, the button opens the Studio in a browser instead, and the framed
+Studio always has "Open in a browser". `ui.domain` uses Claude's format; ChatGPT defines its own, so
+ChatGPT may need its own value once its rules for framing sites are settled.
+
+### CLI, API keys and connected agents
+
+Coding agents work best with files, so `/api/v1` is a small HTTP API over the same workspace and
+[`cli/`](cli/README.md) is a dependency-free `formscript` command (`pull`, `push`, `watch`,
+`render`, `export`, `create`, `fork`). Requests use API keys from Better Auth's api-key plugin:
+made under Settings, shown once, stored hashed, prefixed `fs_` and limited to 300 requests a
+minute. Each write is credited to the key, such as "CLI key: laptop". A push names the version it
+was based on, so it never overwrites an agent's newer edit.
+
+Settings lists every connected agent, OAuth apps and API keys, with when it was last used.
+Disconnecting an app deletes its consent and tokens, and `/mcp` checks the consent on every call,
+so the app stops at once rather than when its access token expires.
+
+### Second kernel: build123d and STEP
+
+A model is either OpenSCAD (`.scad`, the default) or [build123d](https://build123d.readthedocs.io)
+(Python, `.py`), set when it is created. build123d is an OpenCascade B-rep kernel, so it handles
+fillets, chamfers and lofts that OpenSCAD makes hard, and it exports STEP files that other CAD tools
+open as solids. It lives in the same container: Python 3.13 and a pinned build123d in their own
+virtual environment, run by [run_build123d.py](containers/kernel/run_build123d.py), which reports
+Python errors with file and line like OpenSCAD's.
+
+```python
+from build123d import *
+
+width = 40  # [10:1:100]
+
+with BuildPart() as part:
+    Box(width, 30, 10)
+    fillet(part.edges().group_by(Axis.Z)[-1], radius=2)
+
+show(part)  # or assign the final shape to `result`
+```
+
+Customizer sliders work the same way, from top-level assignments with a range comment. Python cannot
+run in the browser here, so the Studio and share page compile build123d models on the server: slider
+changes take a few seconds and count against the viewer's compile limits, so signed-out visitors see
+the gallery picture instead. The Studio's AI prompt writes OpenSCAD and is hidden for build123d
+models, which are edited by agents or the CLI; the dashboard has a "New build123d model" starter.
+
+STEP export: the Studio's "Download .STEP" button, `export` with `format: "step"` over MCP,
+`GET /api/v1/models/:ref/step`, or `formscript export --step` (also chosen by `-o part.step`).
+Agents create one with `create_model` and `language: "build123d"`; the CLI picks build123d when a
+folder has `.py` files and no `.scad` files.
+
+Building the image behind a proxy that intercepts TLS needs its CA for pip, passed as a build secret
+that is not kept in the image:
+`docker build --secret id=pip-ca,src=/path/to/ca.pem containers/kernel`.
+
+### Third kernel: JSCAD
+
+A model can also be [JSCAD](https://openjscad.xyz) (JavaScript, `.js`), set when it is created. JSCAD
+is a CSG library like OpenSCAD's, written in plain JavaScript, so a JSCAD model compiles in the
+browser as instantly as an OpenSCAD one, and on the server for agents and saved-version checks.
+Both sides use the same pinned `@jscad/modeling` (2.13.0). A model is a CommonJS module whose `main`
+returns a solid or an array of solids:
+
+```js
+const { primitives } = require("@jscad/modeling");
+
+const width = 40; // [10:1:100]
+
+const main = () => primitives.roundedCuboid({ size: [width, 30, 10], roundRadius: 2 });
+
+module.exports = { main };
+```
+
+Sliders come from top-level `const`, `let` or `var` assignments with a range comment, as in the other
+kernels. A JSCAD `getParameterDefinitions` is honoured too: `main` receives its initial values.
+`console.log` output comes back as echoes.
+
+- **Browser**: [jscad.worker.ts](src/workers/jscad.worker.ts) runs the model through
+  [jscad.ts](src/lib/jscad.ts) and meshes it to STL, under the same watchdog and newest-request-only
+  queue as the OpenSCAD worker. Since a shared model's code is someone else's, the worker removes
+  `fetch`, `XMLHttpRequest`, WebSockets, storage and nested workers before running it, and
+  [public/\_headers](public/_headers) serves it with `default-src 'none'; script-src 'unsafe-eval'`,
+  which also blocks `import()`. The preview runs the entry file only; requiring the model's other
+  files works on the server.
+- **Server**: [run_jscad.cjs](containers/kernel/run_jscad.cjs) runs in the kernel container under
+  Node's permission model, reading only the library and its own job folder, writing only there, and
+  without child processes. Models may require `@jscad/modeling` and their own files, nothing else.
+  It writes the same `result.json` as the build123d runner.
+
+JSCAD's booleans can leave tiny gaps where curved faces meet, so the server's manifold check may
+report a curved JSCAD model as not watertight; slicers repair these. STL export works as for
+OpenSCAD; there is no STEP. The Studio's AI prompt still writes OpenSCAD, so JSCAD models, like
+build123d ones, are edited by agents or the CLI, which picks JSCAD for a folder of `.js` files with
+no `.scad` or `.py` files. The dashboard has a "New JSCAD model" starter.
+
+### On phones
+
+The site fits a phone: the signed-in header folds Settings, high contrast and sign out into a Menu,
+and the Studio puts the model first, its sliders under it and the AI prompt at the bottom, in thumb
+reach and above the home indicator. The site can be added to the home screen (web app manifest and
+icons in `public/`). Desktop layouts are unchanged.
+
+### Ready for app directories
+
+The Claude Connectors Directory and the ChatGPT app directory both list remote MCP servers like
+this one. What they check for is in place:
+
+- Every tool has a title and all four hints (`readOnlyHint`, `destructiveHint`, `idempotentHint`,
+  `openWorldHint`), set in [annotations.ts](src/server/mcp/annotations.ts). No tool is
+  destructive, because edits add versions that `revert` can undo; `share_model` is open-world
+  because it can publish a model.
+- Public pages: [/docs](src/routes/docs.tsx) (setup, example prompts, tools, limits) and
+  [/privacy](src/routes/privacy.tsx). The consent page links the privacy policy.
+- Users can delete their account in Settings, which removes every model, version, key and
+  connection (D1 cascades, and gallery pictures are removed from R2).
+- The MCP server reports its website and icon, and the site has an icon set and a web app manifest
+  in `public/`.
+- `SUPPORT_EMAIL` (required, like the other secrets) is the contact shown on both pages.
+
+Submitting itself needs the owner's accounts: a reviewer test account with sample models, an
+OpenAI-verified organization for ChatGPT, and 3 to 5 screenshots of the 3D viewer for Claude's MCP
+App carousel.
+
+### Sharing and forking
+
+Each model is private (owner and the owner's agents), unlisted (anyone with its link) or public
+(also listed in the gallery). The Studio's Share panel sets it; the first share makes a random link
+`/m/<slug>` that opens a read-only page with the 3D view, sliders that change only the local
+preview, and a Fork button. Viewers never see the owner's prompts.
+
+Every model carries an open license, shown on its shared page. The default is
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/): a public domain dedication, so anyone
+may print, sell or remix a design with no strings attached. Owners can pick CC BY 4.0 or CC BY-SA 4.0
+in the Share panel instead, and a fork keeps its original's license.
+
+Anyone signed in can fork a model they can see. The copy is private, keeps all its files and links
+back to the original, which counts its forks. `/gallery` lists public models with search. A public
+model's thumbnail is the iso view of its newest version, rendered by the same server compile and
+kept in R2 (`thumbnails/<id>.png`, served at `/api/thumbnails/<slug>`).
+
+Agents get the same rules: `share_model` sets visibility (owner only), `search_gallery` finds
+public models, and `read_file`, `render`, `inspect`, `export` and `fork_model` accept a share link
+for someone else's model. Editing tools work only on the user's own models.
+
+### OpenSCAD libraries
+
+OpenSCAD models can use [BOSL2](https://github.com/BelfrySCAD/BOSL2) (BSD 2-Clause) for proven
+threads, gears, screws and rounded shapes, starting with `include <BOSL2/std.scad>`. One pinned copy
+lives in `containers/kernel/libraries/BOSL2`, and both compilers use it:
+
+- **Browser.** A Vite plugin (`scripts/openscad-libraries-plugin.ts`) serves the folder as
+  `/openscad/libraries/BOSL2.json`. The WASM worker fetches it only when a model includes BOSL2,
+  keeps it in memory, and writes it into OpenSCAD's in-memory filesystem before each compile.
+- **Kernel container.** The Dockerfile copies the folder into OpenSCAD's built-in library path.
+
+The AI system prompt allows BOSL2 and no other library. To move to a newer release, run
+`pnpm vendor:bosl2 <tag>`, such as `v2.0.793`, and rebuild the kernel image.
 
 ### Interface
 
@@ -90,25 +406,7 @@ needs no account.
 
 ## 3. Roadmap and architectural extensions for the Casper Studios team
 
-None of these is built yet.
-
-### An MCP endpoint at `/api/mcp`
-
-Expose the workstation core to Claude Desktop, with tools to list, read, create and update models and
-their parameters. It needs its own token authentication (browser cookies do not apply), the same
-per-user scoping and spend cap, and a decision on compiling: today it happens only in the browser.
-
-### Visual validation
-
-Capture the model from several angles with an offscreen Three.js renderer and send the images to a
-vision model with the original prompt. It would check what the compiler cannot, such as a missing
-hole or a lid that does not fit, and feed corrections into the existing repair loop.
-
-### BOSL2 in the worker
-
-Write [BOSL2](https://github.com/BelfrySCAD/BOSL2) into the worker's in-memory filesystem (MEMFS)
-before each compile, so models can use proven threads, gears and rounded shapes. The system prompt
-currently forbids libraries and would need to change with it.
+Both items first listed here, visual validation and BOSL2, are now built and described in section 2.
 
 ## 4. Local setup guide
 
@@ -129,6 +427,7 @@ Fill in `.dev.vars`:
 | `BETTER_AUTH_SECRET` | Output of `openssl rand -base64 32`               |
 | `BETTER_AUTH_URL`    | `http://localhost:5173`                           |
 | `OPENROUTER_API_KEY` | A key from [openrouter.ai](https://openrouter.ai) |
+| `SUPPORT_EMAIL`      | Contact address shown on /privacy and /docs       |
 
 Without a valid OpenRouter key, everything except AI generation still works.
 
@@ -137,6 +436,10 @@ Create the local database:
 ```bash
 pnpm db:migrate:local
 ```
+
+Local development builds and runs the kernel container (OpenSCAD, build123d and JSCAD), so Docker must be running. If you
+do not need server compiles, set `"dev": { "enable_containers": false }` in `wrangler.jsonc`; saving
+then reports the server check as skipped.
 
 Start the app at <http://localhost:5173>:
 
@@ -163,8 +466,10 @@ pnpm db:seed
 
 Use `pnpm run deploy`, not `pnpm deploy`, which is a different built-in pnpm command.
 
-To deploy your own copy, create a D1 database, put its id in `wrangler.jsonc`, set the three
+To deploy your own copy, create a D1 database, put its id in `wrangler.jsonc`, create the R2
+bucket with `wrangler r2 bucket create formscript-exports`, set the three
 variables with `wrangler secret put` (using your deployed URL), run the remote migrations, then
-deploy.
+deploy. Server compiles need the Workers Paid plan, which includes Containers, and Docker on the
+machine that deploys, to build the image.
 
 The bundled OpenSCAD build is GPL-licensed software. Check the licence terms before distributing it.

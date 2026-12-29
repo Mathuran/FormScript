@@ -1,0 +1,22 @@
+name: Idea
+description: Capture something worth exploring later. No commitment yet.
+title: "Idea: "
+labels: ["type: idea", "stage: idea"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: The idea
+      description: What would be different for a user or an agent if this existed?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it matters
+      description: The problem it solves, who asked for it, or what it unlocks.
+  - type: textarea
+    id: open
+    attributes:
+      label: Open questions
+      description: What we would need to know before promoting this to a feature.

@@ -1,0 +1,30 @@
+name: Task
+description: One unit of work that can be implemented and tested in a single PR.
+title: ""
+labels: ["type: task", "stage: ready"]
+body:
+  - type: input
+    id: parent
+    attributes:
+      label: Parent feature
+      description: "The feature this belongs to, such as #42. Also add this issue as its sub-issue."
+  - type: textarea
+    id: work
+    attributes:
+      label: What to implement
+    validations:
+      required: true
+  - type: textarea
+    id: tests
+    attributes:
+      label: How to test it
+      description: Automated checks plus any manual steps a reviewer should run.
+      value: |
+        - [ ] `pnpm check` passes
+        - [ ]
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes

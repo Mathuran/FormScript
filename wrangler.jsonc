@@ -3,7 +3,8 @@
   "name": "formscript",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
-  "main": "@tanstack/react-start/server-entry",
+  // Wraps TanStack Start's handler and exports the Durable Objects.
+  "main": "./src/server.ts",
   "observability": {
     "enabled": true,
   },
@@ -15,7 +16,30 @@
       "migrations_dir": "drizzle",
     },
   ],
+  // STL files agents export, served through short-lived signed links (src/server/exports.ts).
+  "r2_buckets": [{ "binding": "EXPORTS", "bucket_name": "formscript-exports" }],
+  // One CadKernel per user, each owning that user's OpenSCAD container, and one ModelWorkspace
+  // per model, the only writer of its files and versions.
+  "durable_objects": {
+    "bindings": [
+      { "name": "KERNEL", "class_name": "CadKernel" },
+      { "name": "WORKSPACE", "class_name": "ModelWorkspace" },
+    ],
+  },
+  "containers": [
+    {
+      "class_name": "CadKernel",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "kernel": { "dockerfile": "./containers/kernel/Dockerfile" },
+      },
+    },
+  ],
+  "exports": {
+    "CadKernel": { "type": "durable-object", "storage": "sqlite" },
+    "ModelWorkspace": { "type": "durable-object", "storage": "sqlite" },
+  },
   "secrets": {
-    "required": ["BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "OPENROUTER_API_KEY"],
+    "required": ["BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "OPENROUTER_API_KEY", "SUPPORT_EMAIL"],
   },
 }

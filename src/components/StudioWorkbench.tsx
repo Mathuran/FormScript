@@ -1,18 +1,35 @@
 import { ClientOnly, Link, useBlocker, useHydrated, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAiCad } from "../hooks/useAiCad";
+import { useModelLive } from "../hooks/useModelLive";
 import { useOpenScadCompiler } from "../hooks/useOpenScadCompiler";
-import { parseScadParameters, updateScadParameter } from "../lib/scad-params";
+import { useServerCompiler } from "../hooks/useServerCompiler";
+import { LANGUAGE_INFO, compilesInBrowser } from "../lib/kernel";
+import { parseParameters, updateParameter } from "../lib/parameters";
 import { MAX_SELECTIONS } from "../lib/selection";
-import { MAX_TITLE_LENGTH, copyTitle, forkModel, saveModel } from "../server/models";
+import {
+  MAX_TITLE_LENGTH,
+  copyTitle,
+  exportStep,
+  forkModel,
+  restoreVersion,
+  saveModel,
+} from "../server/models";
+import { DEFAULT_LICENSE } from "../lib/sharing";
 import { AppHeader, headerButtonClass } from "./AppHeader";
 import { DiscardDialog } from "./DiscardDialog";
+import { VersionHistory } from "./VersionHistory";
 import { ParameterSliders } from "./ParameterSliders";
 import { PromptBar } from "./PromptBar";
+import { ServerCheckAlert, ServerCheckStatus } from "./ServerCheck";
+import { ShareSettings } from "./ShareSettings";
 import { useErrorToast } from "./toast";
 import { Viewport3D } from "./Viewport3D";
+import type { KernelLanguage } from "../lib/kernel";
 import type { ModelSelection } from "../lib/selection";
+import type { License, Visibility } from "../lib/sharing";
 import type { GeneratedModel } from "../server/ai-cad";
+import type { LiveMessage, ModelCheck, VersionSummary } from "../lib/workspace";
 import type { NewSelection } from "./Viewport3D";
 
 const SLIDER_DEBOUNCE_MS = 150;
@@ -24,8 +41,31 @@ export interface WorkbenchModel {
   id?: string;
   title: string;
   scadCode: string;
+  /** OpenSCAD and JSCAD compile in the browser; build123d on the server. */
+  language?: KernelLanguage;
   promptHistory: Array<string>;
+  /** The newest version, with its server check. Absent for a model not saved yet. */
+  version?: VersionSummary | null;
+  /** The newest versions, newest first. */
+  history?: Array<VersionSummary>;
+  /** More than one file means an agent split the model; the Studio edits the entry file. */
+  fileCount?: number;
+  entryFile?: string;
+  visibility?: Visibility;
+  license?: License;
+  shareUrl?: string | null;
+  /** The model this one was forked from, with its share slug if the user may still open it. */
+  forkedFrom?: { title: string; shareSlug: string | null; id: string } | null;
 }
+
+/** A version someone else saved while this tab had unsaved changes. */
+interface IncomingVersion {
+  version: VersionSummary;
+  entrySource: string;
+}
+
+/** "checking" while a server compile of the saved code runs. */
+export type ServerCheckState = ModelCheck | { status: "checking" } | null;
 
 export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
   const { id, scadCode: initialCode } = model;
@@ -35,8 +75,16 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
   /** The prompts that led to the model on screen, oldest first. */
   const [promptHistory, setPromptHistory] = useState(model.promptHistory);
   const [saved, setSaved] = useState(model);
-  const parameters = useMemo(() => parseScadParameters(code), [code]);
-  const { compile, isCompiling, stlBuffer, compileMs, failure } = useOpenScadCompiler();
+  const language = model.language ?? "openscad";
+  const inBrowser = compilesInBrowser(language);
+  // The AI prompt writes OpenSCAD, so other kernels are edited by agents or the CLI.
+  const hasPrompt = language === "openscad";
+  const parameters = useMemo(() => parseParameters(code, language), [code, language]);
+  const browserCompiler = useOpenScadCompiler(language === "jscad" ? "jscad" : "openscad");
+  const serverCompiler = useServerCompiler(id);
+  const { compile, isCompiling, stlBuffer, compileMs, failure } = inBrowser
+    ? browserCompiler
+    : serverCompiler;
   const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const { status, isBusy, generate, reset } = useAiCad({ compile, onModel: showModel });
   const pendingPromptRef = useRef("");
@@ -49,7 +97,17 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
   const navigate = useNavigate();
   const showError = useErrorToast();
   const hydrated = useHydrated();
-  const [pending, setPending] = useState<"save" | "fork" | null>(null);
+  const [pending, setPending] = useState<"save" | "fork" | "step" | null>(null);
+  const [serverCheck, setServerCheck] = useState<ServerCheckState>(model.version?.check ?? null);
+  const [history, setHistory] = useState(model.history ?? []);
+  /** The newest version this tab has seen, so older or repeated news is ignored. */
+  const knownVersionRef = useRef(model.version?.number ?? 0);
+  const [knownVersion, setKnownVersion] = useState(knownVersionRef.current);
+  function markKnown(number: number) {
+    knownVersionRef.current = number;
+    setKnownVersion(number);
+  }
+  const [incoming, setIncoming] = useState<IncomingVersion | null>(null);
 
   // What would be lost by leaving. An untouched new model or template is not worth a warning.
   const hasUnsavedChanges =
@@ -72,16 +130,106 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
 
   async function save() {
     setPending("save");
-    const snapshot = { title: title.trim(), scadCode: code, promptHistory };
+    const snapshot = { title: title.trim(), scadCode: code, language, promptHistory };
     try {
       const result = await saveModel({
         data: { ...(id === undefined ? {} : { id }), ...snapshot },
       });
       if (!result.ok) showError(result.error);
       else if (id === undefined) await openModel(result.id, true);
-      else setSaved({ id, ...snapshot });
+      else {
+        setSaved({ id, ...snapshot });
+        if (result.version > knownVersionRef.current) {
+          markKnown(result.version);
+          // The server compiles the new version; its result arrives on the live channel.
+          setServerCheck({ status: "checking" });
+        }
+      }
     } catch {
       showError("Could not save your model. Please try again.");
+    } finally {
+      setPending(null);
+    }
+  }
+
+  useModelLive(id, handleLive);
+
+  function handleLive(message: LiveMessage) {
+    switch (message.type) {
+      case "hello":
+        if (message.head) {
+          if (message.head.number > knownVersionRef.current && message.entrySource !== null) {
+            receiveVersion(message.head, message.entrySource);
+          } else if (message.head.number === knownVersionRef.current && message.head.check) {
+            setServerCheck(message.head.check);
+          }
+        }
+        return;
+      case "version":
+        setHistory((current) => [
+          message.version,
+          ...current.filter((version) => version.number !== message.version.number),
+        ]);
+        if (message.version.number > knownVersionRef.current) {
+          receiveVersion(message.version, message.entrySource);
+        }
+        return;
+      case "check":
+        setHistory((current) =>
+          current.map((version) =>
+            version.number === message.number && message.check.status !== "skipped"
+              ? { ...version, check: message.check }
+              : version,
+          ),
+        );
+        if (message.number === knownVersionRef.current) setServerCheck(message.check);
+    }
+  }
+
+  /** A version made elsewhere, such as by an agent or in another tab. */
+  function receiveVersion(version: VersionSummary, entrySource: string) {
+    markKnown(version.number);
+    setServerCheck(version.check ?? { status: "checking" });
+    // This tab's own save, or a change that leaves the code as it is on screen.
+    if (entrySource === code) {
+      setSaved((current) => ({ ...current, scadCode: entrySource }));
+      return;
+    }
+    if (hasUnsavedChanges || isBusy) setIncoming({ version, entrySource });
+    else loadVersion(entrySource);
+  }
+
+  /** Replaces the code on screen with a saved version's, discarding unsaved changes. */
+  function loadVersion(entrySource: string) {
+    clearTimeout(debounceRef.current);
+    setCode(entrySource);
+    setSaved((current) => ({ ...current, title: title.trim(), scadCode: entrySource }));
+    setBeforePrompt(null);
+    setMarked({ on: null, selections: NO_SELECTIONS });
+    setIncoming(null);
+    void compile(entrySource);
+  }
+
+  async function restore(number: number) {
+    if (id === undefined) return;
+    try {
+      const result = await restoreVersion({ data: { modelId: id, number } });
+      // The restored code arrives on the live channel, like any other new version.
+      if (!result.ok) showError(result.error);
+    } catch {
+      showError("Could not restore that version. Please try again.");
+    }
+  }
+
+  async function downloadStep(modelId: string) {
+    setPending("step");
+    try {
+      const result = await exportStep({ data: modelId });
+      // The link answers with a download, so the Studio stays open.
+      if (result.ok) window.location.assign(result.url);
+      else showError(result.error);
+    } catch {
+      showError("Could not export a STEP file. Please try again.");
     } finally {
       setPending(null);
     }
@@ -93,7 +241,7 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
       // With unsaved changes, the copy takes what is on screen and the original stays as it was.
       const result = isDirty
         ? await saveModel({
-            data: { title: copyTitle(title.trim()), scadCode: code, promptHistory },
+            data: { title: copyTitle(title.trim()), scadCode: code, language, promptHistory },
           })
         : await forkModel({ data: modelId });
       if (result.ok) await openModel(result.id, false);
@@ -111,7 +259,7 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
   }, [compile, initialCode]);
 
   function changeParameter(name: string, value: number) {
-    const nextCode = updateScadParameter(code, name, value);
+    const nextCode = updateParameter(code, language, name, value);
     setCode(nextCode);
     setMarked({ on: null, selections: NO_SELECTIONS });
     clearTimeout(debounceRef.current);
@@ -140,9 +288,15 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
     void compile(beforePrompt.scadCode);
   }
 
-  function submitPrompt(prompt: string) {
+  function submitPrompt(prompt: string, checkVisually: boolean) {
     pendingPromptRef.current = prompt;
-    return generate(prompt, code, selections);
+    return generate({
+      prompt,
+      currentCode: code,
+      selections,
+      earlierPrompts: promptHistory,
+      checkVisually,
+    });
   }
 
   function addSelection(selection: NewSelection) {
@@ -173,9 +327,10 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
         hasUnsavedChanges={hasUnsavedChanges}
         actions={
           <div className="flex items-center gap-2">
-            <p role="status" className="label">
+            <p role="status" className="label max-sm:sr-only">
               {isDirty ? "Unsaved changes" : "Saved"}
             </p>
+            {!isDirty && <ServerCheckStatus check={serverCheck} />}
             <button
               type="button"
               onClick={() => void save()}
@@ -219,16 +374,59 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
         />
       )}
 
-      <PromptBar
-        status={status}
-        isBusy={isBusy}
-        onSubmit={submitPrompt}
-        onCancel={reset}
-        onUndo={beforePrompt ? undoPrompt : null}
-        selectionIds={selections.map((selection) => selection.id)}
-        onRemoveSelection={removeSelection}
-        inputRef={promptInputRef}
-      />
+      {incoming && (
+        <div role="status" className="studio-notice flex items-center gap-3 px-4 py-2">
+          <p className="text-sm">
+            {incoming.version.author.label} saved version {incoming.version.number}
+            {incoming.version.message ? `: ${incoming.version.message}` : ""}.
+          </p>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => loadVersion(incoming.entrySource)}
+            disabled={isBusy}
+          >
+            Load it and discard my changes
+          </button>
+          <button type="button" className="link text-sm" onClick={() => setIncoming(null)}>
+            Keep mine
+          </button>
+        </div>
+      )}
+
+      {hasPrompt ? (
+        <PromptBar
+          status={status}
+          isBusy={isBusy}
+          onSubmit={submitPrompt}
+          onCancel={reset}
+          onUndo={beforePrompt ? undoPrompt : null}
+          selectionIds={selections.map((selection) => selection.id)}
+          onRemoveSelection={removeSelection}
+          inputRef={promptInputRef}
+        />
+      ) : (
+        <div className="studio-notice flex flex-wrap items-center gap-3 px-4 py-2">
+          <p className="text-sm">
+            A {LANGUAGE_INFO[language].name} model.{" "}
+            {inBrowser
+              ? "It compiles in your browser, and the server checks each saved version."
+              : "It compiles on the server, so slider changes take a few seconds."}{" "}
+            Edit its code from an agent over MCP or with the formscript CLI.
+          </p>
+          {id !== undefined && language === "build123d" && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void downloadStep(id)}
+              disabled={!canStore || isDirty}
+              title={isDirty ? "Save first: STEP is made from the saved version" : undefined}
+            >
+              {pending === "step" ? "Exporting..." : "Download .STEP"}
+            </button>
+          )}
+        </div>
+      )}
 
       <section aria-label="Preview" className="studio-viewport">
         {/* Three.js needs a browser, and this also keeps it out of the server bundle. */}
@@ -237,11 +435,13 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
             stlBuffer={stlBuffer}
             compileMs={compileMs}
             isCompiling={isCompiling}
-            selecting={{
-              selections,
-              onSelect: addSelection,
-              blockedReason: whySelectingIsBlocked(),
-            }}
+            {...(hasPrompt && {
+              selecting: {
+                selections,
+                onSelect: addSelection,
+                blockedReason: whySelectingIsBlocked(),
+              },
+            })}
           />
         </ClientOnly>
       </section>
@@ -252,6 +452,7 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
             <h2 className="label">Parameters</h2>
           </summary>
           <div className="accordion-body">
+            {!isDirty && <ServerCheckAlert check={serverCheck} />}
             {failure && !isBusy && (
               <p role="alert" className="alert mb-4">
                 {failure.sourceAtFault ? (
@@ -273,6 +474,69 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
             />
           </div>
         </details>
+        {id !== undefined && (
+          <details className="accordion">
+            <summary>
+              <h2 className="label">Share</h2>
+            </summary>
+            <div className="accordion-body">
+              <ShareSettings
+                modelId={id}
+                visibility={model.visibility ?? "private"}
+                license={model.license ?? DEFAULT_LICENSE}
+                shareUrl={model.shareUrl ?? null}
+              />
+              {model.forkedFrom && (
+                <p className="text-muted mt-3 text-sm">
+                  Forked from{" "}
+                  {model.forkedFrom.shareSlug ? (
+                    <Link
+                      to="/m/$slug"
+                      params={{ slug: model.forkedFrom.shareSlug }}
+                      className="link"
+                    >
+                      {model.forkedFrom.title}
+                    </Link>
+                  ) : (
+                    <Link
+                      to="/studio/$modelId"
+                      params={{ modelId: model.forkedFrom.id }}
+                      className="link"
+                    >
+                      {model.forkedFrom.title}
+                    </Link>
+                  )}
+                </p>
+              )}
+            </div>
+          </details>
+        )}
+        {id !== undefined && (
+          <details className="accordion">
+            <summary>
+              <h2 className="label">History</h2>
+            </summary>
+            <div className="accordion-body">
+              {(model.fileCount ?? 1) > 1 && (
+                <p className="text-muted mb-3 text-sm">
+                  This model has {model.fileCount} files. The Studio edits {model.entryFile}.
+                </p>
+              )}
+              <VersionHistory
+                versions={history}
+                current={knownVersion}
+                onRestore={restore}
+                restoreBlockedReason={
+                  hasUnsavedChanges
+                    ? "Save or discard your changes first"
+                    : isBusy
+                      ? "Wait for the AI to finish"
+                      : null
+                }
+              />
+            </div>
+          </details>
+        )}
       </section>
     </main>
   );

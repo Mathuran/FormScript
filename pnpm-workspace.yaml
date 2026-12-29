@@ -3,6 +3,8 @@ allowBuilds:
   workerd: true
   "@tanstack/react-router": false
   "@tanstack/react-start": false
+minimumReleaseAgeExclude:
+  - agents@0.37.0
 overrides:
   # @tanstack/eslint-config depends on @eslint/js 10; this project is on ESLint 9.
   "@eslint/js": ^9.39.5
