@@ -483,7 +483,8 @@ site except the Cloudflare account. Accounts and models from one do not exist on
 
 To set it up once, with Docker running and Wrangler signed in:
 
-1. Create the database and bucket with `pnpm beta:create`.
+1. Create the database and bucket with `pnpm beta:create`. It also expires cached compiles
+   (`compiled/` in the bucket) after 30 days.
 2. Copy `.dev.vars.example` to `.dev.vars.beta` (gitignored) and fill it in, with a new
    `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL=https://formscript-beta.<your subdomain>.workers.dev`.
    Anyone can sign up, so use an OpenRouter key with its own credit limit.
