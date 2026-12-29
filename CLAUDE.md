@@ -2,13 +2,13 @@
 
 ## Branching
 
-- **`beta` is the working branch.** Branch from `beta` and open pull requests into `beta`.
-- **Never push or merge to `main`.** `main` holds the submitted take-home and stays frozen unless the owner says otherwise.
+- **`main` is the working branch.** Branch from `main` and open pull requests into `main`. `beta` is retired; do not use it for new work.
+- **The submitted take-home is commit `e9dd19a`.** The live `formscript` site and its database belong to it. `pnpm run deploy` and `pnpm db:migrate:remote` change that site, so never run them, from any branch, unless the owner asks for it.
 
 ## Work Tracking
 
 - **Issues are the backlog.** Ideas, features and tasks live in GitHub Issues with `stage:`, `type:` and `area:` labels. See `docs/project-management.md`.
-- **Link every PR.** Put `Closes #N` in the PR description so the Board workflow moves the issue to testing and closes it when the PR merges into `beta`.
+- **Link every PR.** Put `Closes #N` in the PR description so the Board workflow moves the issue to testing and closes it when the PR merges into `main`.
 
 ## Architecture Directives
 
