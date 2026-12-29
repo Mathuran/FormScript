@@ -456,17 +456,18 @@ pnpm db:seed
 
 ### Other commands
 
-| Command                                | Does                                      |
-| -------------------------------------- | ----------------------------------------- |
-| `pnpm check`                           | Format, lint and type-check               |
-| `pnpm build`                           | Production build                          |
-| `pnpm db:generate --name <short_name>` | New migration from the Drizzle schema     |
-| `pnpm db:migrate:remote`               | Apply migrations to the deployed database |
-| `pnpm run deploy`                      | Build and deploy the main site            |
-| `pnpm deploy:beta`                     | Build, migrate and deploy the beta        |
+| Command                                | Does                                  |
+| -------------------------------------- | ------------------------------------- |
+| `pnpm check`                           | Format, lint and type-check           |
+| `pnpm build`                           | Production build                      |
+| `pnpm db:generate --name <short_name>` | New migration from the Drizzle schema |
+| `pnpm db:migrate:remote`               | Migrate the submitted site's database |
+| `pnpm run deploy`                      | Build and deploy the submitted site   |
+| `pnpm deploy:beta`                     | Build, migrate and deploy the beta    |
 
 Use `pnpm run deploy`, not `pnpm deploy`, which is a different built-in pnpm command. It and
-`pnpm db:migrate:remote` change the main site and its database, so they run only from `main`.
+`pnpm db:migrate:remote` change the submitted site and its database, so they stop unless
+`FORMSCRIPT_DEPLOY_SUBMITTED=yes` is set for that command. Use `pnpm deploy:beta` for everything else.
 
 To deploy your own copy, create a D1 database, put its id in `wrangler.jsonc`, create the R2
 bucket with `wrangler r2 bucket create formscript-exports`, set the three
@@ -476,9 +477,9 @@ machine that deploys, to build the image.
 
 ### Hosted beta
 
-The beta is a separate Worker, `formscript-beta`, for trying the `beta` branch from real AI apps. It
+The beta is a separate Worker, `formscript-beta`, for trying current code from real AI apps. It
 has its own D1 database (`formscript-beta`), R2 bucket (`formscript-beta-exports`), Durable Objects,
-containers and secrets, set under `env.beta` in `wrangler.jsonc`, and shares nothing with the main
+containers and secrets, set under `env.beta` in `wrangler.jsonc`, and shares nothing with the submitted
 site except the Cloudflare account. Accounts and models from one do not exist on the other.
 
 To set it up once, with Docker running and Wrangler signed in:

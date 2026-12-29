@@ -10,7 +10,7 @@
     "dev": "vite dev",
     "build": "vite build",
     "preview": "vite preview",
-    "deploy": "node --experimental-strip-types scripts/require-main.ts && pnpm build && wrangler deploy",
+    "deploy": "node --experimental-strip-types scripts/guard-submitted-site.ts && pnpm build && wrangler deploy",
     "beta:create": "wrangler d1 create formscript-beta && wrangler r2 bucket create formscript-beta-exports && wrangler r2 bucket lifecycle add formscript-beta-exports old-compiles compiled/ --expire-days 30 --force",
     "deploy:beta": "CLOUDFLARE_ENV=beta pnpm build && wrangler d1 migrations apply DB --remote --env beta && CLOUDFLARE_ENV=beta wrangler deploy",
     "cf-typegen": "wrangler types",
@@ -24,7 +24,7 @@
     "build:viewer": "vite build --config vite.viewer.config.ts && node --experimental-strip-types scripts/embed-viewer.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
-    "db:migrate:remote": "node --experimental-strip-types scripts/require-main.ts && wrangler d1 migrations apply DB --remote",
+    "db:migrate:remote": "node --experimental-strip-types scripts/guard-submitted-site.ts && wrangler d1 migrations apply DB --remote",
     "vendor:bosl2": "node --experimental-strip-types scripts/vendor-bosl2.ts",
     "db:seed": "node --experimental-strip-types scripts/seed-account.ts"
   },
