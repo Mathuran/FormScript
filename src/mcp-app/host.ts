@@ -123,6 +123,7 @@ export function rememberState(state: SavedState) {
   Promise.resolve(save(state)).catch(() => undefined);
 }
 
+/** Fetches a signed link: a mesh, or the values of a stress test. */
 export async function downloadMesh(url: string) {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`The mesh link answered ${response.status}.`);

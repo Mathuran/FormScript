@@ -2,7 +2,7 @@ import { applyDocumentTheme } from "@modelcontextprotocol/ext-apps";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { isViewerModel } from "../lib/viewer";
-import { app, applyHostStyles, connect, deviceTheme, structured } from "./host";
+import { app, applyHostStyles, connect, deviceTheme, structured, textOf } from "./host";
 import { CardSkeleton, Viewer } from "./Viewer";
 import { Workspace, isWorkspaceData } from "./Workspace";
 import "./viewer.css";
@@ -32,6 +32,7 @@ function Root() {
     app.addEventListener("toolresult", (result) => {
       const next = mountedFrom(result);
       if (next) setMounted(next);
+      else if (result.isError) setProblem(textOf(result) || "That did not work.");
     });
     app.addEventListener("hostcontextchanged", (update) => {
       applyHostStyles(update);

@@ -1,6 +1,7 @@
-import type { Joint, Material } from "./design";
+import type { Design, Joint, Material } from "./design";
 import type { PartInfo } from "./kernel";
 import type { ScadParameter } from "./scad-params";
+import type { Vec3 } from "./selection";
 
 /** The URI of the 3D viewer that MCP hosts show next to show_model results. */
 export const VIEWER_URI = "ui://formscript/viewer.html";
@@ -9,6 +10,46 @@ export const VIEWER_URI = "ui://formscript/viewer.html";
 export interface ViewerPart extends PartInfo {
   color?: string;
   material?: Material;
+  /** The way it moves into place in the build steps. */
+  direction?: Vec3;
+}
+
+/** A stress test of one part, to colour the part with. */
+export interface ViewerStress {
+  part: string;
+  /** A signed link to one little-endian float32 per triangle of the part, in MPa. */
+  valuesUrl: string;
+  /** The top of the colour scale. */
+  peakMpa: number;
+}
+
+/** For parts with no colour of their own. Clear of amber, which marks what is selected. */
+const PART_COLORS = [
+  "#7fb0e0",
+  "#e0836b",
+  "#6fbf9b",
+  "#b394d6",
+  "#8c9bb0",
+  "#d98bb0",
+  "#5fb3bf",
+  "#a9b86a",
+];
+
+/** A design's parts as the viewer shows them. Several parts always get colours to tell them apart. */
+export function viewerParts(parts: ReadonlyArray<PartInfo>, design: Design | null) {
+  return parts.map((part, index): ViewerPart => {
+    const { color, material } = design?.parts?.[part.name] ?? {};
+    const shade = color ?? (parts.length > 1 ? PART_COLORS[index % PART_COLORS.length] : undefined);
+    const direction = design?.build?.steps?.find(
+      (step) => step.direction && step.parts?.includes(part.name),
+    )?.direction;
+    return {
+      ...part,
+      ...(shade && { color: shade }),
+      ...(material && { material }),
+      ...(direction && { direction }),
+    };
+  });
 }
 
 /** What show_model and preview_params hand to the viewer as structured content. */
@@ -30,6 +71,8 @@ export interface ViewerModel {
   /** Why there is no mesh, such as compile errors. */
   problem: string | null;
   studioUrl: string | null;
+  /** Set when a stress test opened the viewer. */
+  stress?: ViewerStress;
 }
 
 export function isViewerModel(value: unknown): value is ViewerModel {

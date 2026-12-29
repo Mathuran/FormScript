@@ -57,7 +57,12 @@ export function ModelPreview({
     <div className="grid lg:grid-cols-[minmax(0,1fr)_20rem]">
       <div className={className}>
         <ClientOnly>
-          <Viewport3D stlBuffer={stlBuffer} compileMs={compileMs} isCompiling={isCompiling} />
+          <Viewport3D
+            stlBuffer={stlBuffer}
+            compileMs={compileMs}
+            isCompiling={isCompiling}
+            {...(!inBrowser && { parts: serverCompiler.parts })}
+          />
         </ClientOnly>
       </div>
       <div className="border-line border-t p-4 lg:border-t-0 lg:border-l">

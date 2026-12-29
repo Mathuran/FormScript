@@ -392,6 +392,7 @@
     left: var(--bp-space-3);
     z-index: var(--bp-z-panel);
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--bp-space-2);
     max-width: calc(100% - 2 * var(--bp-space-3));
@@ -402,21 +403,103 @@
     pointer-events: auto;
   }
 
-  .measure-panel {
+  /* Its panel is open right where the tooltip would be. */
+  .viewport-tools > .tooltip-anchor:has(.btn-tool[aria-pressed="true"]) > .tooltip {
+    display: none;
+  }
+
+  /* What the open tools show, under their buttons. On phones, at the bottom, clear of the model. */
+  .viewport-panels {
     position: absolute;
     top: calc(var(--bp-space-3) + var(--bp-target) + var(--bp-space-2));
     left: var(--bp-space-3);
     z-index: var(--bp-z-panel);
-    display: grid;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
     gap: var(--bp-space-2);
     max-width: min(18rem, calc(100% - 2 * var(--bp-space-3)));
     max-height: calc(100% - 3 * var(--bp-space-3) - var(--bp-target));
+    pointer-events: none;
+  }
+
+  .viewport-panel {
+    display: grid;
+    gap: var(--bp-space-2);
+    max-width: 100%;
+    min-height: 0;
     overflow: auto;
     padding: var(--bp-space-2) var(--bp-space-3);
     background-color: var(--bp-surface);
     border: var(--bp-border);
     border-radius: var(--bp-radius);
     font-size: var(--bp-text-sm);
+    pointer-events: auto;
+  }
+
+  .viewport-panel.is-wide {
+    width: 18rem;
+  }
+
+  .viewport-panel.is-fixed {
+    flex-shrink: 0;
+  }
+
+  /* A part in the list. Selected is shown by colour and a bar, as on a pressed tool. */
+  .part-row {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: var(--bp-space-2);
+    min-width: 0;
+    min-height: var(--bp-target);
+    padding: var(--bp-space-1);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .part-row:hover {
+    background-color: var(--bp-hover);
+  }
+
+  .part-row[aria-pressed="true"] {
+    color: var(--bp-accent);
+    box-shadow: inset 4px 0 0 var(--bp-accent);
+    padding-left: var(--bp-space-3);
+  }
+
+  .viewport-notes {
+    position: absolute;
+    right: var(--bp-space-3);
+    bottom: var(--bp-space-3);
+    z-index: var(--bp-z-overlay);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: var(--bp-space-2);
+    max-width: calc(100% - 7rem); /* clear of the axes */
+    pointer-events: none;
+  }
+
+  @media (max-width: 39.99rem) {
+    .viewport-panels:has(.is-wide) {
+      top: auto;
+      right: var(--bp-space-2);
+      bottom: var(--bp-space-2);
+      left: var(--bp-space-2);
+      max-width: none;
+      max-height: 45%;
+    }
+
+    .viewport-panels .is-wide {
+      width: 100%;
+    }
+
+    /* The panel would cover the notes and says the same. */
+    .viewport-panels:has(.is-wide) + .viewport-notes {
+      top: calc(var(--bp-space-3) + var(--bp-target) + var(--bp-space-2));
+      bottom: auto;
+    }
   }
 
   .measure-line > line {

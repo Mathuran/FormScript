@@ -20,6 +20,9 @@ Keep each entry to a few lines with file paths. The scheduled code quality agent
 Newest first, as `date · PR · message`. Delete a notice after 30 days, or sooner once its content
 lives in a section below.
 
+- 2026-12-29 · #46 · Draw models with `createPartsLayer` (`src/lib/viewport-parts.ts`), not a `Mesh`
+  of your own: it handles hidden, moved and cut parts. Pass `Viewport3D` the `parts` that came with
+  the mesh (`shape.parts` in `src/mcp-app`), and put a tool's panel in `.viewport-panels`.
 - 2026-12-29 · #43 · Server compiles are stored and reused. If a change under `src/server/kernel`
   changes results or the stored fields, raise `COMPILER_REVISION` in `cache.ts`. Changes to the
   Dockerfile and the runner scripts are picked up on their own.

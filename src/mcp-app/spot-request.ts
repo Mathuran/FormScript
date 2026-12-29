@@ -34,8 +34,8 @@ function messageText({ model, values, spots, request }: SpotRequest) {
     "",
     `Marked on ${model.title} (model ${model.id}, version ${model.version}):`,
     ...spots.map(
-      ({ id, marked }) =>
-        `${id}. centre [${marked.centre.join(", ")}] mm, facing ${describeFacing(marked.normal)}`,
+      ({ id, part, marked }) =>
+        `${id}. ${part ? `on ${part}, ` : ""}centre [${marked.centre.join(", ")}] mm, facing ${describeFacing(marked.normal)}`,
     ),
     ...(unsaved.length > 0 ? [`With unsaved slider values: ${unsaved.join(", ")}`] : []),
   ].join("\n");

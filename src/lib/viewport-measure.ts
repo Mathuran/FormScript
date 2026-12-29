@@ -1,10 +1,10 @@
-import { Raycaster, Vector2, Vector3 } from "three";
+import { Vector3 } from "three";
 import { allFeatures, readFeatures } from "./measure";
 import { dot } from "./measure/vec";
 import { meshFromPositions } from "./mesh";
 import type { Feature, ModelFeatures, Target } from "./measure";
 import type { Vec3 } from "./selection";
-import type { Mesh, PerspectiveCamera } from "three";
+import type { PerspectiveCamera } from "three";
 
 /** Finding features in a denser mesh than this would freeze the page. */
 const MAX_TRIANGLES = 250_000;
@@ -36,16 +36,23 @@ export interface Picked {
 
 export interface Measurer {
   features: ModelFeatures;
-  /** Null when nothing is under the pointer. `x` and `y` are CSS pixels from the top left. */
+  /**
+   * What a click means, given the triangle under it. Null when that is nothing measurable. `x` and
+   * `y` are CSS pixels from the top left.
+   */
   pick: (
     camera: PerspectiveCamera,
     pointer: { x: number; y: number; width: number; height: number },
+    hit: { triangle: number; point: Vector3 },
   ) => Picked | null;
 }
 
-/** Reads what can be measured on a model shown in the viewport. Null if it is too detailed. */
-export function createMeasurer(model: Mesh): Measurer | null {
-  const mesh = meshFromPositions(model.geometry.getAttribute("position").array);
+/**
+ * Reads what can be measured on a model, from nine numbers per triangle. Null if it is too
+ * detailed.
+ */
+export function createMeasurer(positions: ArrayLike<number>): Measurer | null {
+  const mesh = meshFromPositions(positions);
   if (mesh.triangles.length / 3 > MAX_TRIANGLES) return null;
   const features = readFeatures(mesh);
 
@@ -63,14 +70,11 @@ export function createMeasurer(model: Mesh): Measurer | null {
     }
   }
 
-  const raycaster = new Raycaster();
   return {
     features,
-    pick(camera, { x, y, width, height }) {
-      raycaster.setFromCamera(new Vector2((x / width) * 2 - 1, 1 - (y / height) * 2), camera);
-      const [hit] = raycaster.intersectObject(model, false);
-      const feature = featureOf.get(hit?.faceIndex ?? -1);
-      if (!hit || !feature) return null;
+    pick(camera, { x, y, width, height }, hit) {
+      const feature = featureOf.get(hit.triangle);
+      if (!feature) return null;
 
       let nearest = SNAP_DISTANCE;
       let corner: Vec3 | null = null;

@@ -456,6 +456,7 @@ export function StudioWorkbench({ model }: { model: WorkbenchModel }) {
             compileMs={compileMs}
             isCompiling={isCompiling}
             title={title}
+            {...(!inBrowser && { parts: serverCompiler.parts })}
             highlight={flagged.on === stlBuffer ? flagged.triangleIds : NO_TRIANGLES}
             {...(hasPrompt && {
               selecting: {
