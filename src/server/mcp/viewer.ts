@@ -11,7 +11,7 @@ import { cadModels } from "../../db/schema";
 import { readDesign } from "../../lib/design";
 import { JOLT_PATH } from "../../lib/physics/jolt";
 import { parseParameters, updateParameter } from "../../lib/parameters";
-import { VIEWER_URI, WORKSPACE_URI } from "../../lib/viewer";
+import { VIEWER_URI, WORKSPACE_URI, viewerParts } from "../../lib/viewer";
 import { storeExport } from "../exports";
 import { compileOnServer } from "../kernel";
 import { workspace } from "../workspace";
@@ -38,7 +38,8 @@ function problemOf(result: KernelResult | undefined) {
   return result.message;
 }
 
-async function viewerModel(
+/** A compiled model as the viewer takes it, with a fresh link to its mesh. */
+export async function viewerModel(
   model: ModelRow,
   actor: Actor,
   version: number,
@@ -57,12 +58,7 @@ async function viewerModel(
     readOnly: !isOwner,
     parameters: parseParameters(files[model.entryFile] ?? "", model.language),
     stlUrl: stl?.url ?? null,
-    parts: result?.ok
-      ? result.parts.map((part) => {
-          const { color, material } = design?.parts?.[part.name] ?? {};
-          return { ...part, ...(color ? { color } : {}), ...(material ? { material } : {}) };
-        })
-      : [],
+    parts: result?.ok ? viewerParts(result.parts, design) : [],
     joints: design?.joints ?? [],
     physicsUrl: new URL(JOLT_PATH, base).href,
     problem: problemOf(result),

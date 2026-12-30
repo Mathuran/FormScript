@@ -223,7 +223,7 @@ function workspaceTools(controls: { current: WorkspaceControls }): Array<AppTool
 export function Workspace({ initial, host, theme, onToggleFullscreen }: WorkspaceProps) {
   const [models, setModels] = useState(initial.models);
   const live = useLiveModel<WorkspaceModel>("workspace");
-  const { model, stl, parameters, changed, busy, note, setNote, setBusy, show } = live;
+  const { model, stl, parameters, changed, busy, note, setNote, setBusy, show, partNote } = live;
   const [tab, setTab] = useState<Tab>("sliders");
   const [file, setFile] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -265,13 +265,13 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
           content: [
             {
               type: "text",
-              text: `The user has ${next.title} (model ${next.id}, ${languageName(next.language)}, version ${next.version}${next.readOnly ? ", someone else's model" : ""}) open in the FormScript workspace.`,
+              text: `The user has ${next.title} (model ${next.id}, ${languageName(next.language)}, version ${next.version}${next.readOnly ? ", someone else's model" : ""}) open in the FormScript workspace.${partNote()}`,
             },
           ],
         })
         .catch(() => undefined);
     },
-    [show],
+    [show, partNote],
   );
 
   useEffect(() => {
@@ -497,6 +497,7 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
             unsavedSliderValues: live.values,
             unsavedFiles: Object.keys(drafts).filter((path) => drafts[path] !== model.files[path]),
             problem: model.problem,
+            ...(live.part && { selectedPart: live.part.name }),
             ...(spots.length > 0 && { markedSpots: describeSpots(spots) }),
           },
         }),
@@ -648,6 +649,9 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
           <div className="h-72 sm:h-96">
             <ModelView
               stl={stl}
+              key={model.id}
+              onSelectPart={live.selectPart}
+              firstSelected={live.part?.name ?? null}
               shape={live.shape ?? model}
               isCompiling={busy}
               tapToTurn
@@ -850,11 +854,15 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
         {doneButton}
       </header>
       {status}
-      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,45fr)_minmax(0,55fr)] sm:grid-cols-[minmax(0,1fr)_22rem] sm:grid-rows-1">
+      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,45fr)_minmax(0,55fr)] max-sm:has-[.viewport-panels_.is-wide]:grid-rows-[minmax(0,3fr)_minmax(0,1fr)] sm:grid-cols-[minmax(0,1fr)_22rem] sm:grid-rows-1">
         <div className="flex min-h-0 flex-col">
           <div className="min-h-0 flex-1">
             <ModelView
               stl={stl}
+              key={model.id}
+              takeApart
+              onSelectPart={live.selectPart}
+              firstSelected={live.part?.name ?? null}
               shape={live.shape ?? model}
               isCompiling={busy || opening !== null}
               theme={theme}

@@ -7,7 +7,7 @@ import type { Theme } from "./host";
 
 interface ModelViewProps extends Omit<
   ComponentProps<typeof Viewport3D>,
-  "stlBuffer" | "compileMs" | "colorScheme"
+  "stlBuffer" | "compileMs" | "colorScheme" | "parts"
 > {
   stl: ArrayBuffer | null;
   /** The parts and joints of the mesh on screen, which a slider preview can change. */
@@ -32,7 +32,13 @@ export function ModelView({ stl, shape, theme, ...viewport }: ModelViewProps) {
   }
   return (
     <div className="relative h-full w-full">
-      <Viewport3D stlBuffer={stl} compileMs={null} colorScheme={theme} {...viewport} />
+      <Viewport3D
+        stlBuffer={stl}
+        compileMs={null}
+        colorScheme={theme}
+        parts={shape.parts}
+        {...viewport}
+      />
       {stl && (
         <button
           type="button"

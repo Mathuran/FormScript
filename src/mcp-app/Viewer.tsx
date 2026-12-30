@@ -107,6 +107,10 @@ export function Viewer({ initial, host, theme, onToggleFullscreen }: ViewerProps
             <ModelView
               stl={stl}
               shape={shape ?? model}
+              stress={live.stress}
+              takeApart
+              onSelectPart={live.selectPart}
+              firstSelected={live.part?.name ?? null}
               isCompiling={busy}
               theme={theme}
               compact={isNarrow()}
@@ -130,6 +134,9 @@ export function Viewer({ initial, host, theme, onToggleFullscreen }: ViewerProps
       <ModelView
         stl={stl}
         shape={shape ?? model}
+        stress={live.stress}
+        onSelectPart={live.selectPart}
+        firstSelected={live.part?.name ?? null}
         isCompiling={busy}
         tapToTurn
         compact

@@ -83,7 +83,9 @@ interface MeasurePanelProps {
 /** What the Measure tool has read, and buttons for the holes, which work without a mouse. */
 export function MeasurePanel({ features, picks, between, onPick }: MeasurePanelProps) {
   if (features === null) {
-    return <p className="measure-panel">This model is too detailed to measure here.</p>;
+    return (
+      <p className="viewport-panel measure-panel">This model is too detailed to measure here.</p>
+    );
   }
   if (!features) return null;
   const [first] = picks;
@@ -96,7 +98,7 @@ export function MeasurePanel({ features, picks, between, onPick }: MeasurePanelP
       ? describeTarget(first.target)
       : null;
   return (
-    <div className="measure-panel">
+    <div className="viewport-panel measure-panel">
       <div role="status">
         {reading && (
           <>

@@ -1,6 +1,7 @@
 import {
   BufferAttribute,
   BufferGeometry,
+  DoubleSide,
   Mesh,
   NoBlending,
   Scene,
@@ -11,8 +12,10 @@ import {
   WebGLRenderTarget,
 } from "three";
 import { roundVec3 } from "./selection";
+import { sliceGeometry } from "./viewport-parts";
 import type { InterleavedBufferAttribute, PerspectiveCamera, WebGLRenderer } from "three";
 import type { MarkedPatch } from "./selection";
+import type { PartPlacement } from "./viewport-parts";
 
 /** A closed outline in CSS pixels, measured from the canvas's top left corner. */
 export type Lasso = ReadonlyArray<readonly [number, number]>;
@@ -42,6 +45,8 @@ function tracePath(context: CanvasRenderingContext2D, lasso: Lasso, scale: numbe
 }
 
 export interface Pick {
+  /** The named part most of the marked area is on. Absent when the model is one part. */
+  part?: string;
   /** The triangles of every face mostly inside the outline. Empty if it marks a spot on one. */
   triangleIds: Array<number>;
   marked: MarkedPatch;
@@ -97,6 +102,23 @@ function groupFaces(position: Positions): Uint32Array {
   return parent.map((_, id) => find(id));
 }
 
+/** A copy of a model with each triangle in a colour that encodes its index. */
+function numbered(source: BufferGeometry) {
+  const position = source.getAttribute("position");
+  const colors = new Uint8Array(position.count * 3);
+  for (let vertex = 0; vertex < position.count; vertex++) {
+    // Zero is left for the background.
+    const code = Math.floor(vertex / 3) + 1;
+    colors.set([code & 255, (code >> 8) & 255, (code >> 16) & 255], vertex * 3);
+  }
+  const model = new BufferGeometry();
+  // A copy, because disposing of a pick would free the one the model on screen is using.
+  model.setAttribute("position", position.clone());
+  model.setAttribute("pickColor", new BufferAttribute(colors, 3, true));
+  model.computeBoundingSphere();
+  return model;
+}
+
 /**
  * Finds the triangles the user can see inside an outline, by drawing each one in a colour that
  * encodes its index and reading the pixels back. Hidden faces are never drawn, so never picked.
@@ -109,26 +131,56 @@ export function createPicker(renderer: WebGLRenderer) {
     vertexShader: `
       attribute vec3 pickColor;
       varying vec3 vPickColor;
+      #include <clipping_planes_pars_vertex>
       void main() {
         vPickColor = pickColor;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
+        #include <clipping_planes_vertex>
       }`,
+    // The inside of a part, seen through a cut, is where the cut is drawn solid. It hides what is
+    // behind it but is no face of the model.
     fragmentShader: `
       varying vec3 vPickColor;
+      #include <clipping_planes_pars_fragment>
       void main() {
-        gl_FragColor = vec4(vPickColor, 1.0);
+        #include <clipping_planes_fragment>
+        gl_FragColor = gl_FrontFacing ? vec4(vPickColor, 1.0) : vec4(0.0, 0.0, 0.0, 1.0);
       }`,
+    clipping: true,
+    side: DoubleSide,
   });
-  let mesh: Mesh | null = null;
+  let source: BufferGeometry | null = null;
+  /** The model with its triangles numbered. Made, like the faces, on the first pick. */
+  let model: BufferGeometry | null = null;
   /** Worked out on the first pick, because most compiled models are never picked from. */
   let faces: Uint32Array | null = null;
 
   function clear() {
     faces = null;
-    if (!mesh) return;
-    scene.remove(mesh);
-    mesh.geometry.dispose();
-    mesh = null;
+    model?.dispose();
+    model = null;
+  }
+
+  /** Draws the parts where they are on screen, leaving out what is hidden or cut away. */
+  function placeParts(numberedModel: BufferGeometry, placements: ReadonlyArray<PartPlacement>) {
+    const meshes = placements
+      .filter(({ visible }) => visible)
+      .map((placement) => {
+        const own = material.clone();
+        own.clippingPlanes = [...placement.planes];
+        const mesh = new Mesh(sliceGeometry(numberedModel, placement), own);
+        mesh.position.copy(placement.offset);
+        scene.add(mesh);
+        return mesh;
+      });
+    return () => {
+      for (const mesh of meshes) {
+        scene.remove(mesh);
+        mesh.geometry.dispose();
+        mesh.material.dispose();
+      }
+    };
   }
 
   function renderIds(camera: PerspectiveCamera, width: number, height: number) {
@@ -147,29 +199,28 @@ export function createPicker(renderer: WebGLRenderer) {
 
   return {
     /** Takes the model's non-indexed geometry, or null when there is no model. */
-    setGeometry(source: BufferGeometry | null) {
+    setGeometry(next: BufferGeometry | null) {
       clear();
-      if (!source) return;
-      const position = source.getAttribute("position");
-      const colors = new Uint8Array(position.count * 3);
-      for (let vertex = 0; vertex < position.count; vertex++) {
-        // Zero is left for the background.
-        const code = Math.floor(vertex / 3) + 1;
-        colors.set([code & 255, (code >> 8) & 255, (code >> 16) & 255], vertex * 3);
-      }
-      const geometry = new BufferGeometry();
-      geometry.setAttribute("position", position);
-      geometry.setAttribute("pickColor", new BufferAttribute(colors, 3, true));
-      mesh = new Mesh(geometry, material);
-      scene.add(mesh);
+      source = next;
     },
 
     /** Null when there is no visible surface inside the outline. */
-    pick(camera: PerspectiveCamera, lasso: Lasso): Pick | null {
-      if (!mesh) return null;
-      const position = mesh.geometry.getAttribute("position");
+    pick(
+      camera: PerspectiveCamera,
+      lasso: Lasso,
+      placements: ReadonlyArray<PartPlacement>,
+    ): Pick | null {
+      if (!source) return null;
+      model ??= numbered(source);
+      const position = model.getAttribute("position");
       const { x: width, y: height } = renderer.getDrawingBufferSize(new Vector2());
-      const pixels = renderIds(camera, width, height);
+      const removeParts = placeParts(model, placements);
+      let pixels: Uint8Array;
+      try {
+        pixels = renderIds(camera, width, height);
+      } finally {
+        removeParts();
+      }
 
       const { context } = create2d(width, height);
       tracePath(context, lasso, renderer.getPixelRatio());
@@ -213,8 +264,12 @@ export function createPicker(renderer: WebGLRenderer) {
       });
 
       // Project the marked pixels back onto their triangles to measure the patch in millimetres.
+      // Each part is measured where it is in the assembled design, however far it has moved, by
+      // moving the camera the other way.
       const triangle = new Triangle();
       const direction = new Vector3();
+      const eye = new Vector3();
+      const samplesOf = new Map<PartPlacement, number>();
       const point = new Vector3();
       const normal = new Vector3();
       const min = new Vector3(Infinity, Infinity, Infinity);
@@ -227,7 +282,14 @@ export function createPicker(renderer: WebGLRenderer) {
         const pixel = hits[index] ?? 0;
         const x = pixel % width;
         const y = Math.floor(pixel / width);
-        const firstVertex = triangleAt(x, y) * 3;
+        const id = triangleAt(x, y);
+        const part = placements.find(
+          ({ firstTriangle, triangleCount }) =>
+            id >= firstTriangle && id < firstTriangle + triangleCount,
+        );
+        if (!part) continue;
+        eye.copy(camera.position).sub(part.offset);
+        const firstVertex = id * 3;
         triangle.a.fromBufferAttribute(position, firstVertex);
         triangle.b.fromBufferAttribute(position, firstVertex + 1);
         triangle.c.fromBufferAttribute(position, firstVertex + 2);
@@ -239,8 +301,8 @@ export function createPicker(renderer: WebGLRenderer) {
           .normalize();
         const facing = direction.dot(normal);
         if (facing === 0) continue;
-        const distance = point.copy(triangle.a).sub(camera.position).dot(normal) / facing;
-        point.copy(camera.position).addScaledVector(direction, distance);
+        const distance = point.copy(triangle.a).sub(eye).dot(normal) / facing;
+        point.copy(eye).addScaledVector(direction, distance);
         // A pixel on the rim can land just outside, and far outside on a face seen edge-on.
         triangle.closestPointToPoint(point, point);
         min.min(point);
@@ -248,10 +310,14 @@ export function createPicker(renderer: WebGLRenderer) {
         centre.add(point);
         facingSum.add(normal);
         samples++;
+        samplesOf.set(part, (samplesOf.get(part) ?? 0) + 1);
       }
       if (samples === 0) return null;
 
+      const [mostly] = [...samplesOf].sort(([, one], [, two]) => two - one);
+      const name = mostly?.[0].name;
       return {
+        ...(name && { part: name }),
         triangleIds,
         marked: {
           min: roundVec3(min.toArray()),
