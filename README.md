@@ -610,7 +610,11 @@ To set it up once, with Docker running and Wrangler signed in:
    Anyone can sign up, so use an OpenRouter key with its own credit limit.
 3. Deploy with `pnpm deploy:beta --secrets-file .dev.vars.beta`.
 
-After that, `pnpm deploy:beta` builds, applies new migrations and deploys. Connect an AI app to
+The [Deploy beta workflow](.github/workflows/deploy-beta.yml) does all of this on GitHub instead,
+on every merge into `main`, once the repository secret `CLOUDFLARE_API_TOKEN` holds a Cloudflare
+account token that can edit Workers Scripts, D1, Workers R2 Storage and Containers.
+
+By hand, `pnpm deploy:beta` builds, applies new migrations and deploys. Connect an AI app to
 `https://formscript-beta.<your subdomain>.workers.dev/mcp`.
 
 The bundled OpenSCAD build is GPL-licensed software. Check the licence terms before distributing it.

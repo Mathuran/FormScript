@@ -1,0 +1,44 @@
+# Deploys main to the hosted beta, formscript-beta, on every merge. The submitted site is never
+# touched. Does nothing until the CLOUDFLARE_API_TOKEN repository secret is set (see the README).
+name: Deploy beta
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-beta
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      HAS_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+    steps:
+      - if: env.HAS_TOKEN != 'true'
+        run: echo "::notice::Skipped, because the CLOUDFLARE_API_TOKEN secret is not set."
+      - if: env.HAS_TOKEN == 'true'
+        uses: actions/checkout@v4
+      - if: env.HAS_TOKEN == 'true'
+        uses: pnpm/action-setup@v4
+      - if: env.HAS_TOKEN == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - if: env.HAS_TOKEN == 'true'
+        run: pnpm install --frozen-lockfile
+      - if: env.HAS_TOKEN == 'true'
+        run: scripts/deploy-beta-ci.sh
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 7ed6d0fe86e1b0476d4b306a0caa09a9
+          BETA_URL: https://formscript-beta.sadagopan.workers.dev
+          WRANGLER_SEND_METRICS: "false"
