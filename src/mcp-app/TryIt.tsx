@@ -116,10 +116,18 @@ export function TryIt({ stl, parts, joints, engineUrl, theme, onClose }: TryItPr
           </div>
         )}
         {ready && (
-          <p className="text-muted pointer-events-none absolute top-2 left-3 text-xs">
+          <p className="text-muted pointer-events-none absolute top-3 right-32 left-3 text-xs">
             Drag a part to pull it. Drag the table to look around.
           </p>
         )}
+        {/* Where the button that opened this was. */}
+        <button
+          type="button"
+          className="btn bg-surface absolute top-3 right-3 z-30"
+          onClick={onClose}
+        >
+          Back to 3D
+        </button>
       </div>
       <div className="border-line flex flex-wrap items-center gap-2 border-t px-3 py-2">
         <button
@@ -163,12 +171,7 @@ export function TryIt({ stl, parts, joints, engineUrl, theme, onClose }: TryItPr
         >
           Reset
         </button>
-        <button type="button" className="btn btn-primary ml-auto" onClick={onClose}>
-          Back to 3D
-        </button>
-        <p className="text-muted w-full text-xs">
-          An estimate: shapes are simplified, and real friction and fit will differ.
-        </p>
+        <p className="text-muted w-full text-xs">An estimate. Real friction and fit will differ.</p>
       </div>
     </section>
   );
