@@ -25,6 +25,7 @@ const TOOLS: Array<[string, string]> = [
   ["stress_test", "Estimates how far a part bends under a load and how close it is to breaking."],
   ["history, diff_versions, revert", "Browse versions, compare them and go back."],
   ["check_printability", "Finds what would go wrong on a 3D printer, and where."],
+  ["set_build_plan, show_build_plan", "Build steps in 3D, print files and a shopping list."],
   ["export", "A one-hour download link for 3MF or STL, or STEP for build123d models."],
   ["show_model", "An interactive 3D view with sliders, in apps that show MCP Apps."],
   ["share_model, search_gallery, fork_model", "Share a model, find public ones and copy one."],

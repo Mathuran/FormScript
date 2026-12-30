@@ -2,7 +2,7 @@ import { applyDocumentTheme } from "@modelcontextprotocol/ext-apps";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { isViewerModel } from "../lib/viewer";
-import { app, applyHostStyles, connect, deviceTheme, structured } from "./host";
+import { app, applyHostStyles, connect, deviceTheme, structured, textOf } from "./host";
 import { CardSkeleton, Viewer } from "./Viewer";
 import { Workspace, isWorkspaceData } from "./Workspace";
 import "./viewer.css";
@@ -11,14 +11,17 @@ import type { WorkspaceData } from "./Workspace";
 import type { ViewerModel } from "../lib/viewer";
 import type { McpUiHostContext } from "@modelcontextprotocol/ext-apps";
 
-type Mounted = { kind: "model"; model: ViewerModel } | { kind: "workspace"; data: WorkspaceData };
+type Mounted =
+  | { kind: "model"; model: ViewerModel; startWithBuild: boolean }
+  | { kind: "workspace"; data: WorkspaceData };
 
 /** What the tool that opened this view returned: one model, or the workspace. */
 function mountedFrom(result: { structuredContent?: unknown }): Mounted | null {
   const data = structured(result, "workspace");
   if (isWorkspaceData(data)) return { kind: "workspace", data };
   const model = structured(result, "model");
-  return isViewerModel(model) ? { kind: "model", model } : null;
+  if (!isViewerModel(model)) return null;
+  return { kind: "model", model, startWithBuild: structured(result, "view") === "build" };
 }
 
 /** Connects to the host and shows whichever view the tool result asks for. */
@@ -32,6 +35,7 @@ function Root() {
     app.addEventListener("toolresult", (result) => {
       const next = mountedFrom(result);
       if (next) setMounted(next);
+      else if (result.isError) setProblem(textOf(result) || "That did not work.");
     });
     app.addEventListener("hostcontextchanged", (update) => {
       applyHostStyles(update);
@@ -69,6 +73,7 @@ function Root() {
   return mounted.kind === "model" ? (
     <Viewer
       initial={mounted.model}
+      startWithBuild={mounted.startWithBuild}
       host={host}
       theme={theme}
       onToggleFullscreen={toggleFullscreen}

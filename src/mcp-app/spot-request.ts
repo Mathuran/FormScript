@@ -4,7 +4,7 @@ import type { SelectionPayload } from "../lib/selection";
 import type { WorkspaceModel } from "../lib/viewer";
 
 /** Hosts may ask the user before posting to the chat, so allow time to answer. */
-const SEND_TIMEOUT_MS = 5 * 60_000;
+export const SEND_TIMEOUT_MS = 5 * 60_000;
 
 export interface SpotRequest {
   model: WorkspaceModel;
@@ -34,8 +34,8 @@ function messageText({ model, values, spots, request }: SpotRequest) {
     "",
     `Marked on ${model.title} (model ${model.id}, version ${model.version}):`,
     ...spots.map(
-      ({ id, marked }) =>
-        `${id}. centre [${marked.centre.join(", ")}] mm, facing ${describeFacing(marked.normal)}`,
+      ({ id, part, marked }) =>
+        `${id}. ${part ? `on ${part}, ` : ""}centre [${marked.centre.join(", ")}] mm, facing ${describeFacing(marked.normal)}`,
     ),
     ...(unsaved.length > 0 ? [`With unsaved slider values: ${unsaved.join(", ")}`] : []),
   ].join("\n");

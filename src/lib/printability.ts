@@ -552,6 +552,9 @@ function checkContact(prepared: Prepared): PrintCheck {
 
 const SEVERITY = { pass: 0, warn: 1, fail: 2 } as const;
 
+export const worstStatus = (statuses: ReadonlyArray<PrintCheck["status"]>) =>
+  statuses.reduce((worst, status) => (SEVERITY[status] > SEVERITY[worst] ? status : worst), "pass");
+
 export function checkPrintability(mesh: Mesh, settings: PrintSettings): PrintReport {
   const prepared = prepare(mesh);
   const checks = [
@@ -561,9 +564,5 @@ export function checkPrintability(mesh: Mesh, settings: PrintSettings): PrintRep
     checkWalls(prepared, settings.minWall),
     checkContact(prepared),
   ];
-  const status = checks.reduce<PrintCheck["status"]>(
-    (worst, check) => (SEVERITY[check.status] > SEVERITY[worst] ? check.status : worst),
-    "pass",
-  );
-  return { status, checks };
+  return { status: worstStatus(checks.map(({ status }) => status)), checks };
 }

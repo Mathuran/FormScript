@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { previewModel } from "../server/preview";
+import type { ViewerPart } from "../lib/viewer";
 import type { CompileOutcome } from "./useOpenScadCompiler";
 
 interface ServerCompilerState {
   isCompiling: boolean;
   stlBuffer: ArrayBuffer | null;
+  /** The named parts of that mesh. */
+  parts: ReadonlyArray<ViewerPart>;
   compileMs: number | null;
   failure: { stderr: string; sourceAtFault: boolean } | null;
   /** True when the viewer has to sign in before the server compiles for them. */
@@ -14,6 +17,7 @@ interface ServerCompilerState {
 const initialState: ServerCompilerState = {
   isCompiling: false,
   stlBuffer: null,
+  parts: [],
   compileMs: null,
   failure: null,
   needsSignIn: false,
@@ -67,6 +71,7 @@ export function useServerCompiler(ref: string | undefined) {
             setState((previous) => ({
               ...previous,
               stlBuffer,
+              parts: result.parts,
               compileMs: result.compileMs,
               failure: null,
               needsSignIn: false,

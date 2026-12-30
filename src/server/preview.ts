@@ -1,11 +1,14 @@
 import { Buffer } from "node:buffer";
 import { createServerFn } from "@tanstack/react-start";
 import { env } from "cloudflare:workers";
+import { readDesign } from "../lib/design";
 import { MAX_FILE_LENGTH } from "../lib/kernel";
 import { getSession } from "../lib/session";
+import { viewerParts } from "../lib/viewer";
 import { compileOnServer } from "./kernel";
 import { findReadable } from "./sharing";
 import { getHead } from "./workspace/versions";
+import type { ViewerPart } from "../lib/viewer";
 
 export interface PreviewInput {
   /** A model id, or the share slug of someone's unlisted or public model. */
@@ -16,7 +19,7 @@ export interface PreviewInput {
 
 /** A server compile for the Studio and share page, for kernels the browser cannot run. */
 export type PreviewResult =
-  | { ok: true; stl: string; compileMs: number }
+  | { ok: true; stl: string; parts: Array<ViewerPart>; compileMs: number }
   | { ok: false; message: string; sourceAtFault: boolean; signIn?: boolean };
 
 function validatePreview(input: unknown): PreviewInput {
@@ -58,9 +61,11 @@ export const previewModel = createServerFn({ method: "POST" })
     };
     const result = await compileOnServer(userId, model.id, request);
     if (result.ok) {
+      const design = readDesign(files);
       return {
         ok: true,
         stl: Buffer.from(result.stl).toString("base64"),
+        parts: viewerParts(result.parts, design.ok ? design.design : null),
         compileMs: result.compileMs,
       };
     }

@@ -1,6 +1,6 @@
 import * as z from "zod";
 import type { StressTest } from "../../lib/design";
-import type { KernelRefusal, PartInfo } from "../../lib/kernel";
+import type { KernelRefusal } from "../../lib/kernel";
 
 type Region = StressTest["load"]["region"];
 
@@ -67,17 +67,4 @@ export function readStressReport(json: string) {
   } catch {
     return null;
   }
-}
-
-const HEADER_BYTES = 84;
-const TRIANGLE_BYTES = 50;
-
-/** The STL of one part, cut out of the model's merged STL. */
-export function partStl(stl: ArrayBuffer, part: PartInfo): ArrayBuffer {
-  const start = HEADER_BYTES + part.firstTriangle * TRIANGLE_BYTES;
-  const body = new Uint8Array(stl, start, part.triangleCount * TRIANGLE_BYTES);
-  const cut = new Uint8Array(HEADER_BYTES + body.byteLength);
-  new DataView(cut.buffer).setUint32(80, part.triangleCount, true);
-  cut.set(body, HEADER_BYTES);
-  return cut.buffer;
 }

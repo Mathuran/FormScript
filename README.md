@@ -186,6 +186,8 @@ agent read, create, edit and fork any model the user owns. Nothing is shared bet
 | `revert`             | Restores a version as a new version                                                   |
 | `stress_test`        | How far a part bends, peak stress and a safety factor                                 |
 | `check_printability` | Print problems and where they are: holes, bed fit, overhangs, thin walls, bed contact |
+| `set_build_plan`     | Writes the build steps and shopping list, checked against the design's parts          |
+| `show_build_plan`    | The steps in 3D with print files, or as text in hosts without views                   |
 | `export`             | A signed 3MF, STL or STEP download link, valid for an hour                            |
 
 Every edit makes a version labelled with the client's name ("Claude via MCP"), compiles it on the
@@ -202,6 +204,10 @@ browser for the Studio's "Download .3MF" button, and on the server for `export` 
 [printability.ts](src/lib/printability.ts) checks a compiled mesh, as oriented, for a filament printer.
 The Studio's Print check panel runs it in a Web Worker and highlights the problem on the model;
 agents get the same report, with coordinates, from `check_printability`.
+
+A model with several named parts is checked part by part, each resting on its own lowest point, and
+its 3MF holds one object per part, laid out side by side for printing. The Studio does not know the
+parts yet, so its panel and download treat the model as one piece.
 
 | Check       | Flags                                                                                                               |
 | ----------- | ------------------------------------------------------------------------------------------------------------------- |
@@ -227,7 +233,8 @@ refused if a newer one exists.
 
 `show_model` carries an [MCP App](https://modelcontextprotocol.io/docs/extensions/apps): hosts
 such as Claude, ChatGPT and VS Code render `ui://formscript/viewer.html` inline, with the Studio's
-Three.js viewport and sliders. Moving a slider calls `preview_params` (visible to the view only),
+Three.js viewport and sliders. `stress_test` opens the same view with the tested part coloured by
+stress. Moving a slider calls `preview_params` (visible to the view only),
 which compiles the values without saving and returns a signed mesh link; the view tells the agent
 what the user is trying through `updateModelContext`, and the owner can save the values as a new
 version. Its CSP allows network requests to this server only.
@@ -246,6 +253,22 @@ skeleton until the model arrives, and uses 44px tap targets on touch screens. On
 ignores touches until tapped ("Tap to turn"), so the chat still scrolls past it. In ChatGPT,
 unsaved slider values are kept with `window.openai.setWidgetState`. The Studio's viewport is
 unchanged.
+
+#### Parts, explode and section
+
+A design with several named parts can be taken apart in the viewer, the workspace and, for build123d
+models, the Studio. **Parts** lists each part with its colour and size, hides or isolates it, and has
+the Explode slider. **Section** cuts any model along X, Y or Z.
+
+- **One mesh.** Each part draws its run of triangles from the one STL
+  ([viewport-parts.ts](src/lib/viewport-parts.ts)), so triangle numbers mean the same everywhere.
+- **Explode.** Parts back out the opposite way to their `direction` in `build.steps` of
+  `formscript.json`. Without one, parts inside the biggest part go up and others go outwards
+  ([take-apart.ts](src/lib/take-apart.ts)). Measuring puts the design back together first.
+- **Section.** Clipping planes make the cut and the stencil buffer fills it, part by part.
+- **The chat.** Clicking a part tells the agent its name, size and place through
+  `updateModelContext`. A marked spot names its part too, measured in the assembled design.
+- **Colours** come from `parts` in `formscript.json`, or from a fixed palette.
 
 #### Try it: simulated physics
 
@@ -291,7 +314,7 @@ host's tool calls because the sandboxed view has no session cookie for the Studi
 #### The Studio inside the workspace
 
 For their own models the workspace has a **Studio** button that frames the real Studio, with the AI
-prompt bar and part selection, inside the chat app. The workspace resource declares this site in
+prompt bar and spot marking, inside the chat app. The workspace resource declares this site in
 `_meta.ui.csp.frameDomains` and sets `_meta.ui.domain` to Claude's sandbox host for this server (the
 first 32 hex characters of the SHA-256 of the MCP URL, under `claudemcpcontent.com`). Every HTML page
 answers with `Content-Security-Policy: frame-ancestors 'self' https://claude.ai https://<that host>`
@@ -397,6 +420,17 @@ report a curved JSCAD model as not watertight; slicers repair these. STL export 
 OpenSCAD; there is no STEP. The Studio's AI prompt still writes OpenSCAD, so JSCAD models, like
 build123d ones, are edited by agents or the CLI, which picks JSCAD for a folder of `.js` files with
 no `.scad` or `.py` files. The dashboard has a "New JSCAD model" starter.
+
+### Build steps
+
+`set_build_plan` stores steps and a shopping list in the `build` section of `formscript.json`, and
+refuses a step that names a part the compiled model does not have. It also stores a hash of the
+geometry files ([geometry-hash.ts](src/server/geometry-hash.ts)). When the hash no longer matches,
+the Build it view and `show_build_plan` say the steps may be out of date. Any edit to a geometry
+file changes the hash, even one that leaves the shape alone.
+
+[BuildIt.tsx](src/mcp-app/BuildIt.tsx) shows each step's parts highlighted, with earlier parts in
+place and later ones hidden, and cuts each part's 3MF and STL out of the model's mesh in the browser.
 
 ### Stress tests
 

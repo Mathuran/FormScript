@@ -329,12 +329,15 @@ const routes: Array<{ method: string; pattern: RegExp; run: Route }> = [
         });
       }
       if (format === "3mf") {
-        return new Response(await stlToThreeMf(compiled.result.stl, model.title), {
-          headers: {
-            "content-type": "model/3mf",
-            "x-formscript-version": String(compiled.version),
+        return new Response(
+          await stlToThreeMf(compiled.result.stl, model.title, compiled.result.parts),
+          {
+            headers: {
+              "content-type": "model/3mf",
+              "x-formscript-version": String(compiled.version),
+            },
           },
-        });
+        );
       }
       return new Response(compiled.result.stl, {
         headers: {

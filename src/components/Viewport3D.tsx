@@ -1,49 +1,64 @@
 import { useEffect, useRef, useState } from "react";
 import {
   AmbientLight,
-  BufferAttribute,
-  BufferGeometry,
   Color,
   DirectionalLight,
   GridHelper,
-  Mesh,
-  MeshStandardMaterial,
   PerspectiveCamera,
+  Plane,
   Quaternion,
+  Raycaster,
   Scene,
   Sphere,
+  Vector2,
   Vector3,
   WebGLRenderer,
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { STLLoader } from "three/addons/loaders/STLLoader.js";
 import { formatLength, useMeasure } from "../hooks/useMeasure";
+import { useTakeApart } from "../hooks/useTakeApart";
 import { useHighContrast } from "../lib/contrast-mode";
-import { meshFile } from "../lib/mesh-file";
+import { downloadFile, meshFile } from "../lib/mesh-file";
 import { describeView, summarizeFaces } from "../lib/selection";
+import { coversMesh, explodedOffsets, partSize, sectionPlane, spreadOf } from "../lib/take-apart";
 import { createMeasurer } from "../lib/viewport-measure";
 import { captureSelection, createPicker } from "../lib/viewport-pick";
+import { createPartsLayer, partRanges } from "../lib/viewport-parts";
 import { LassoLayer } from "./LassoLayer";
 import { MeasurePanel } from "./MeasurePanel";
+import { PartsPanel } from "./PartsPanel";
+import { SectionPanel } from "./SectionPanel";
+import { StressLegend } from "./StressLegend";
 import { Tooltip } from "./Tooltip";
+import type { BufferGeometry } from "three";
 import type { MeasureOverlay } from "../hooks/useMeasure";
 import type { MeshFile, MeshFormat } from "../lib/mesh-file";
-import type { ModelSelection } from "../lib/selection";
+import type { ModelBounds } from "../hooks/useTakeApart";
+import type { ModelSelection, Vec3 } from "../lib/selection";
+import type { Section, ShownPart } from "../lib/take-apart";
 import type { Measurer, Picked } from "../lib/viewport-measure";
+import type { PartHit, PartStress } from "../lib/viewport-parts";
 import type { Lasso } from "../lib/viewport-pick";
 
 /** Where the camera sits relative to the model: in front, to the right and above. Z is up. */
 const VIEW_DIRECTION = new Vector3(1, -1.4, 0.9).normalize();
 
-function parseStl(stlBuffer: ArrayBuffer): { geometry: BufferGeometry; bounds: Sphere } {
+function parseStl(stlBuffer: ArrayBuffer): {
+  geometry: BufferGeometry;
+  bounds: Sphere;
+  box: ModelBounds;
+} {
   const geometry = new STLLoader().parse(stlBuffer);
   geometry.computeBoundingBox();
-  const bounds = geometry.boundingBox?.getBoundingSphere(new Sphere());
-  if (!bounds || !(bounds.radius > 0)) {
+  const box = geometry.boundingBox;
+  const bounds = box?.getBoundingSphere(new Sphere());
+  if (!box || !bounds || !(bounds.radius > 0)) {
     geometry.dispose();
     throw new Error("The STL has no geometry.");
   }
-  return { geometry, bounds };
+  geometry.boundingSphere = bounds;
+  return { geometry, bounds, box: { min: box.min.toArray(), max: box.max.toArray() } };
 }
 
 /** The axis indicator. Each axis has its own line pattern as well as its colour and letter. */
@@ -77,6 +92,27 @@ function token(element: Element, name: string) {
 /** A press that moves less than this, in CSS pixels, is a click and not a turn of the model. */
 const CLICK_SLIP = 5;
 
+/** What open panels cover of the view, in CSS pixels. */
+interface Insets {
+  left: number;
+  top: number;
+  bottom: number;
+}
+const NO_INSETS: Insets = { left: 0, top: 0, bottom: 0 };
+
+/** Panels that span the view, as on a phone, leave room above them, and others beside them. */
+function insetsOf(panels: HTMLElement, view: HTMLElement): Insets {
+  const covered = panels.getBoundingClientRect();
+  const all = view.getBoundingClientRect();
+  if (covered.width < all.width * 0.7) return { ...NO_INSETS, left: covered.right - all.left };
+  const tools = view.parentElement?.querySelector(".viewport-tools")?.getBoundingClientRect();
+  return {
+    left: 0,
+    top: tools ? tools.bottom - all.top : 0,
+    bottom: all.bottom - covered.top,
+  };
+}
+
 const NO_MEASUREMENT: MeasureOverlay = { triangleIds: [], points: [], isLine: false };
 
 /** A selection that has not been given its number yet. */
@@ -87,7 +123,9 @@ export type NewSelection = Omit<ModelSelection, "id">;
  * transparent, so the container's drafting grid shows behind the model.
  */
 function createViewport(container: HTMLElement, axes: SVGSVGElement, markers: SVGSVGElement) {
-  const renderer = new WebGLRenderer({ antialias: true, alpha: true });
+  // The stencil fills cuts through the model.
+  const renderer = new WebGLRenderer({ antialias: true, alpha: true, stencil: true });
+  renderer.localClippingEnabled = true;
   const canvas = renderer.domElement;
   canvas.className = "block h-full w-full";
   container.appendChild(canvas);
@@ -105,33 +143,31 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement, markers: SV
   fillLight.position.set(-3, 2, 1);
   scene.add(new AmbientLight(0xffffff, 0.7), keyLight, fillLight);
 
-  const material = new MeshStandardMaterial({
-    color: token(container, "--bp-model"),
-    metalness: 0.1,
-    roughness: 0.6,
-  });
-  // Drawn over the model's own faces, so it has to win where the two are at the same depth.
-  const highlightMaterial = new MeshStandardMaterial({
-    color: token(container, "--bp-accent"),
-    metalness: 0,
-    roughness: 0.8,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
-  });
+  const parts = createPartsLayer(scene);
+  parts.setColors(token(container, "--bp-model"), token(container, "--bp-accent"));
   const picker = createPicker(renderer);
   let selections: ReadonlyArray<ModelSelection> = [];
   let measured = NO_MEASUREMENT;
   /** Made when the Measure tool first needs it, because most models are never measured. */
   let measurer: Measurer | null | undefined;
   let onMeasure: ((picked: Picked | null) => void) | null = null;
+  let onPickPart: ((name: string | null) => void) | null = null;
+  const raycaster = new Raycaster();
   let press: { x: number; y: number } | null = null;
   /** Triangles pointed out by something other than a selection, such as a print check. */
   let pointedOut: ReadonlyArray<number> = [];
-  let highlight: Mesh | null = null;
-  let mesh: Mesh | null = null;
+  let geometry: BufferGeometry | null = null;
+  let box: ModelBounds | null = null;
+  let shownParts: ReadonlyArray<ShownPart> = [];
+  /** How far each part moves when the design is fully exploded. */
+  let offsets: ReadonlyArray<Vec3> = [];
+  /** How far the camera has backed away to keep an exploded design in view. */
+  let backedAway = { zoom: 1, shift: new Vector3() };
   let grid: GridHelper | null = null;
   let gridSize: { radius: number; baseZ: number } | null = null;
+  /** How far the lowest part has moved down, taking the grid with it. */
+  let sunk = 0;
+  let insets: Insets = NO_INSETS;
   let gridVisible = true;
   let framed = false;
   let frame = 0;
@@ -144,14 +180,18 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement, markers: SV
 
   /** Keeps each selection's number on the part it belongs to. */
   function placeMarkers() {
-    for (const { id, marked } of selections) {
+    for (const { id, marked, part } of selections) {
       const marker = markers.querySelector(`[data-marker="${id}"]`);
-      const { x, y, z } = new Vector3(...marked.centre).project(camera);
+      const placement = parts.placements().find(({ name }) => name !== null && name === part);
+      const spot = new Vector3(...marked.centre);
+      if (placement) spot.add(placement.offset);
+      const { x, y, z } = spot.project(camera);
       const left = ((x + 1) / 2) * container.clientWidth;
       const top = ((1 - y) / 2) * container.clientHeight;
       marker?.setAttribute("transform", `translate(${left} ${top})`);
       // Beyond 1 is behind the camera.
-      marker?.setAttribute("visibility", z < 1 ? "visible" : "hidden");
+      const isShown = z < 1 && placement?.visible !== false;
+      marker?.setAttribute("visibility", isShown ? "visible" : "hidden");
     }
     placeMeasurement();
   }
@@ -193,38 +233,35 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement, markers: SV
   function endPress(event: PointerEvent) {
     const from = press;
     press = null;
-    if (!from || !onMeasure || !event.isPrimary) return;
+    if (!from || !event.isPrimary || !geometry || !(onMeasure || onPickPart)) return;
     if (Math.hypot(event.clientX - from.x, event.clientY - from.y) > CLICK_SLIP) return;
     const { left, top, width, height } = canvas.getBoundingClientRect();
     const pointer = { x: event.clientX - left, y: event.clientY - top, width, height };
-    onMeasure(getMeasurer()?.pick(camera, pointer) ?? null);
+    raycaster.setFromCamera(
+      new Vector2((pointer.x / width) * 2 - 1, 1 - (pointer.y / height) * 2),
+      camera,
+    );
+    const hit = parts.hit(raycaster);
+    if (onMeasure) onMeasure(hit?.isSurface ? measureAt(pointer, hit) : null);
+    else onPickPart?.(hit?.placement.name ?? null);
+  }
+
+  function measureAt(
+    pointer: { x: number; y: number; width: number; height: number },
+    hit: PartHit,
+  ) {
+    return getMeasurer()?.pick(camera, pointer, hit) ?? null;
   }
 
   function getMeasurer() {
-    if (measurer === undefined) measurer = mesh ? createMeasurer(mesh) : null;
+    if (measurer === undefined) {
+      measurer = geometry ? createMeasurer(geometry.getAttribute("position").array) : null;
+    }
     return measurer;
   }
 
-  function showHighlight(triangleIds: ReadonlyArray<number>) {
-    if (highlight) {
-      scene.remove(highlight);
-      highlight.geometry.dispose();
-      highlight = null;
-    }
-    if (!mesh || triangleIds.length === 0) return;
-    const geometry = new BufferGeometry();
-    for (const name of ["position", "normal"]) {
-      const source = mesh.geometry.getAttribute(name).array;
-      const copy = new Float32Array(triangleIds.length * 9);
-      triangleIds.forEach((id, index) => copy.set(source.slice(id * 9, id * 9 + 9), index * 9));
-      geometry.setAttribute(name, new BufferAttribute(copy, 3));
-    }
-    highlight = new Mesh(geometry, highlightMaterial);
-    scene.add(highlight);
-  }
-
   function showSelections() {
-    showHighlight([
+    parts.setHighlight([
       ...selections.flatMap(({ triangleIds }) => triangleIds),
       ...pointedOut,
       ...measured.triangleIds,
@@ -245,13 +282,35 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement, markers: SV
   canvas.addEventListener("pointerdown", startPress);
   canvas.addEventListener("pointerup", endPress);
 
+  /** Moves and shrinks the picture into what the open panels leave free. */
+  function makeRoom() {
+    const { clientWidth: width, clientHeight: height } = container;
+    const free = {
+      width: Math.max(1, width - insets.left),
+      height: Math.max(1, height - insets.top - insets.bottom),
+    };
+    const scale = Math.min(1, Math.min(free.width, free.height) / Math.min(width, height));
+    if (insets === NO_INSETS || scale < 0.1) camera.clearViewOffset();
+    else {
+      camera.setViewOffset(
+        width,
+        height,
+        width / 2 - (insets.left + free.width / 2) / scale,
+        height / 2 - (insets.top + free.height / 2) / scale,
+        width / scale,
+        height / scale,
+      );
+    }
+    camera.updateProjectionMatrix();
+  }
+
   const resizeObserver = new ResizeObserver(() => {
     const { clientWidth: width, clientHeight: height } = container;
     if (width === 0 || height === 0) return;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
-    camera.updateProjectionMatrix();
+    makeRoom();
     // Resizing clears the canvas, so draw before the browser paints.
     draw();
   });
@@ -279,7 +338,7 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement, markers: SV
     grid.visible = gridVisible;
     grid.rotation.x = Math.PI / 2;
     // Slightly below the base, so the lines do not flicker against the model's bottom face.
-    grid.position.z = Math.min(0, baseZ) - radius * 0.002;
+    grid.position.z = Math.min(0, baseZ + sunk) - radius * 0.002;
     scene.add(grid);
   }
 
@@ -292,15 +351,12 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement, markers: SV
   }
 
   function clearModel() {
-    showHighlight([]);
     picker.setGeometry(null);
     measured = NO_MEASUREMENT;
     measurer = undefined;
-    if (mesh) {
-      scene.remove(mesh);
-      mesh.geometry.dispose();
-      mesh = null;
-    }
+    parts.clear();
+    geometry = null;
+    box = null;
     removeGrid();
     gridSize = null;
     requestDraw();
@@ -316,20 +372,29 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement, markers: SV
       canvas.style.touchAction = enabled ? "none" : "pan-y pinch-zoom";
     },
     /**
-     * Replaces the model and returns its triangle count. Throws if the STL cannot be parsed,
-     * leaving the viewport empty.
+     * Replaces the model and returns its measurements. Throws if the STL cannot be parsed,
+     * leaving the viewport empty. Parts that do not fit the mesh are ignored.
      */
-    setModel(stlBuffer: ArrayBuffer | null): number | null {
+    setModel(
+      stlBuffer: ArrayBuffer | null,
+      named: ReadonlyArray<ShownPart>,
+    ): { triangles: number; bounds: ModelBounds } | null {
       clearModel();
       if (!stlBuffer) {
         framed = false;
+        backedAway = { zoom: 1, shift: new Vector3() };
         return null;
       }
-      const { geometry, bounds } = parseStl(stlBuffer);
-      mesh = new Mesh(geometry, material);
-      scene.add(mesh);
+      const parsed = parseStl(stlBuffer);
+      const { bounds } = parsed;
+      ({ geometry, box } = parsed);
+      // STLLoader geometry is not indexed: every three vertices make one triangle.
+      const triangles = geometry.getAttribute("position").count / 3;
+      shownParts = coversMesh(named, triangles) ? named : [];
+      offsets = explodedOffsets(shownParts);
+      parts.setModel(geometry, partRanges(shownParts, triangles));
       picker.setGeometry(geometry);
-      placeGrid(bounds.radius, geometry.boundingBox?.min.z ?? 0);
+      placeGrid(bounds.radius, box.min[2]);
 
       // Frame only the first model, so recompiling keeps the user's point of view.
       if (!framed) {
@@ -341,8 +406,56 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement, markers: SV
       camera.updateProjectionMatrix();
       controls.maxDistance = bounds.radius * 50;
       controls.update();
-      // STLLoader geometry is not indexed: every three vertices make one triangle.
-      return geometry.getAttribute("position").count / 3;
+      return { triangles, bounds: box };
+    },
+    /** Pulls the parts apart, from 0 for assembled to 1, and hides some. */
+    arrange(amount: number, hidden: ReadonlySet<string>) {
+      parts.arrange(
+        offsets.map(([x, y, z]): Vec3 => [x * amount, y * amount, z * amount]),
+        hidden,
+      );
+      if (shownParts.length > 1) {
+        const lowest = shownParts.map(
+          ({ stats }, index) => stats.boundingBox.min.z + amount * (offsets[index]?.[2] ?? 0),
+        );
+        sunk = Math.min(...lowest) - (box?.min[2] ?? 0);
+        if (gridSize) placeGrid(gridSize.radius, gridSize.baseZ);
+        // Keeps the same view of the design as it grows, and returns to where it was.
+        const assembled = spreadOf(shownParts, offsets, 0);
+        const spread = spreadOf(shownParts, offsets, amount);
+        const zoom = spread.radius / assembled.radius;
+        const shift = new Vector3(...spread.centre).sub(new Vector3(...assembled.centre));
+        const view = camera.position.clone().sub(controls.target);
+        controls.target.add(shift).sub(backedAway.shift);
+        camera.position.copy(controls.target).addScaledVector(view, zoom / backedAway.zoom);
+        backedAway = { zoom, shift };
+        controls.update();
+      }
+      requestDraw();
+    },
+    setInsets(next: Insets) {
+      insets = next;
+      makeRoom();
+      requestDraw();
+    },
+    setSection(section: Section | null) {
+      if (section && box) {
+        const { normal, constant } = sectionPlane(section, box);
+        parts.setSection(new Plane(new Vector3(...normal), constant));
+      } else parts.setSection(null);
+      requestDraw();
+    },
+    selectPart(name: string | null) {
+      parts.setSelected(name);
+      requestDraw();
+    },
+    setStress(stress: PartStress | null) {
+      parts.setStress(stress);
+      requestDraw();
+    },
+    /** Reports the part each click lands on, or null for a click beside the design. */
+    setPickingParts(onPick: ((name: string | null) => void) | null) {
+      onPickPart = onPick;
     },
     setSelections(next: ReadonlyArray<ModelSelection>) {
       selections = next;
@@ -368,13 +481,13 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement, markers: SV
     },
     /** Measures and photographs what is inside the outline, or returns null if nothing is. */
     select(lasso: Lasso): NewSelection | null {
-      if (!mesh) return null;
-      const pick = picker.pick(camera, lasso);
+      if (!geometry) return null;
+      const pick = picker.pick(camera, lasso, parts.placements());
       if (!pick) return null;
-      const { triangleIds, marked } = pick;
-      const positions = mesh.geometry.getAttribute("position").array;
+      const { triangleIds, marked, part } = pick;
+      const positions = geometry.getAttribute("position").array;
       try {
-        showHighlight(triangleIds);
+        parts.setHighlight(triangleIds);
         draw();
         const images = captureSelection({
           canvas,
@@ -384,6 +497,7 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement, markers: SV
           outline: token(container, "--bp-accent").getStyle(),
         });
         return {
+          ...(part && { part }),
           marked,
           faces: triangleIds.length > 0 ? summarizeFaces(positions, triangleIds) : null,
           view: describeView(camera.position.toArray(), controls.target.toArray()),
@@ -396,7 +510,7 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement, markers: SV
       }
     },
     setWireframe(wireframe: boolean) {
-      material.wireframe = wireframe;
+      parts.setWireframe(wireframe);
       requestDraw();
     },
     setGridVisible(visible: boolean) {
@@ -406,8 +520,7 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement, markers: SV
     },
     /** Re-reads the colour tokens, after the contrast mode changes. */
     refreshColors() {
-      material.color.copy(token(container, "--bp-model"));
-      highlightMaterial.color.copy(token(container, "--bp-accent"));
+      parts.setColors(token(container, "--bp-model"), token(container, "--bp-accent"));
       if (gridSize) placeGrid(gridSize.radius, gridSize.baseZ);
       requestDraw();
     },
@@ -420,8 +533,7 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement, markers: SV
       clearModel();
       cancelAnimationFrame(frame);
       picker.dispose();
-      material.dispose();
-      highlightMaterial.dispose();
+      parts.dispose();
       keyLight.dispose();
       fillLight.dispose();
       renderer.dispose();
@@ -430,16 +542,6 @@ function createViewport(container: HTMLElement, axes: SVGSVGElement, markers: SV
       canvas.remove();
     },
   };
-}
-
-function downloadFile({ name, mimeType, bytes }: MeshFile) {
-  const url = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  link.click();
-  // Some browsers read the blob after click() returns.
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function compileLabel(compileMs: number | null, isCompiling: boolean) {
@@ -473,11 +575,22 @@ interface Viewport3DProps {
   onDownload?: (file: MeshFile) => void;
   /** Triangles of `stlBuffer` to highlight. */
   highlight?: ReadonlyArray<number>;
+  /** The named parts of `stlBuffer`, in triangle order. Keep the same array for the same mesh. */
+  parts?: ReadonlyArray<ShownPart>;
+  /** Offers the parts list and the cutaway. On unless the viewport is compact. */
+  takeApart?: boolean;
+  /** Told when the user clicks a part or picks it in the list, and null when they let it go. */
+  onSelectPart?: (part: ShownPart | null) => void;
+  /** The part selected at first. Later changes are ignored. */
+  firstSelected?: string | null;
+  /** Colours one part by the result of a stress test. */
+  stress?: PartStress | null;
 }
 
 const NO_SELECTIONS: ReadonlyArray<ModelSelection> = [];
 const NO_TRIANGLES: ReadonlyArray<number> = [];
-const LASSO_HINT = "Draw around the part you mean";
+const NO_PARTS: ReadonlyArray<ShownPart> = [];
+const LASSO_HINT = "Draw around the spot you mean";
 
 const DOWNLOADS: ReadonlyArray<{ format: MeshFormat; label: string }> = [
   { format: "3mf", label: "For 3D printing: opens in your slicer at the right size" },
@@ -496,15 +609,22 @@ export function Viewport3D({
   title = "model",
   onDownload = downloadFile,
   highlight = NO_TRIANGLES,
+  parts = NO_PARTS,
+  takeApart = !compact,
+  onSelectPart,
+  firstSelected = null,
+  stress = null,
 }: Viewport3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const axesRef = useRef<SVGSVGElement>(null);
   const markersRef = useRef<SVGSVGElement>(null);
+  const panelsRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<ReturnType<typeof createViewport> | null>(null);
   const [wireframe, setWireframe] = useState(false);
   const [showGrid, setShowGrid] = useState(true);
   const { enabled: highContrast } = useHighContrast();
   const [triangles, setTriangles] = useState<number | null>(null);
+  const [bounds, setBounds] = useState<ModelBounds | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const selections = selecting?.selections ?? NO_SELECTIONS;
   /** What to tell the user while they draw an outline, or null when they are not drawing one. */
@@ -534,22 +654,47 @@ export function Viewport3D({
   useEffect(() => {
     if (!viewportRef.current) return;
     try {
-      setTriangles(viewportRef.current.setModel(stlBuffer));
+      const model = viewportRef.current.setModel(stlBuffer, parts);
+      setTriangles(model?.triangles ?? null);
+      setBounds(model?.bounds ?? null);
       setProblem(null);
     } catch {
       setTriangles(null);
+      setBounds(null);
       setProblem("This model could not be displayed.");
     }
-  }, [stlBuffer]);
+  }, [stlBuffer, parts]);
+
+  // The effects from here on are about the model above, so they run again when it changes.
+  const apart = useTakeApart(viewportRef, stlBuffer, parts, onSelectPart, firstSelected);
+
+  // Long panels would cover the model, so it moves over for them.
+  const hasPanel = takeApart && stlBuffer !== null && (apart.isListOpen || apart.section !== null);
+  useEffect(() => {
+    const [view, panels] = [containerRef.current, panelsRef.current];
+    if (!hasPanel || !view || !panels) return;
+    const observer = new ResizeObserver(() =>
+      viewportRef.current?.setInsets(insetsOf(panels, view)),
+    );
+    observer.observe(panels);
+    observer.observe(view);
+    return () => {
+      observer.disconnect();
+      viewportRef.current?.setInsets(NO_INSETS);
+    };
+  }, [hasPanel]);
+
+  useEffect(() => {
+    viewportRef.current?.setStress(stress);
+  }, [stress, stlBuffer, parts]);
 
   useEffect(() => {
     viewportRef.current?.setSelections(selections);
-  }, [selections]);
+  }, [selections, stlBuffer, parts]);
 
-  // After the model above, since these are its triangles.
   useEffect(() => {
     viewportRef.current?.pointOut(highlight);
-  }, [highlight, stlBuffer]);
+  }, [highlight, stlBuffer, parts]);
 
   // Touch screens only: a mouse or trackpad never scrolls the page by dragging.
   useEffect(() => {
@@ -608,7 +753,7 @@ export function Viewport3D({
       setLassoHint(null);
       selecting?.onSelect(selection);
     } catch {
-      setLassoHint("That part could not be selected. Try again.");
+      setLassoHint("That spot could not be marked. Try again.");
     }
   }
 
@@ -678,14 +823,14 @@ export function Viewport3D({
             <span>Tap to turn</span>
           </button>
         )}
-        {(selecting !== undefined || !compact) && (
+        {(selecting !== undefined || !compact || takeApart) && (
           <div className="viewport-tools">
             {selecting && (
               <Tooltip
                 label={
                   isDrawing
                     ? "Go back to turning the model"
-                    : (selecting.blockedReason ?? "Show the AI which part you mean")
+                    : (selecting.blockedReason ?? "Show the AI which spot you mean")
                 }
                 {...(isDrawing && { shortcut: "Esc" })}
                 align="start"
@@ -702,7 +847,7 @@ export function Viewport3D({
                     }}
                     className="btn bg-surface"
                   >
-                    {isDrawing ? "Cancel" : "Select part"}
+                    {isDrawing ? "Cancel" : "Mark a spot"}
                   </button>
                 )}
               </Tooltip>
@@ -722,6 +867,8 @@ export function Viewport3D({
                     aria-describedby={describedBy}
                     onClick={() => {
                       setLassoHint(null);
+                      // Distances are those of the assembled design.
+                      apart.setExplode(0);
                       measure.setActive(!measure.active);
                     }}
                     className={`btn ${measure.active ? "btn-tool" : ""} bg-surface`}
@@ -731,18 +878,82 @@ export function Viewport3D({
                 )}
               </Tooltip>
             )}
+            {takeApart && apart.canExplode && (
+              <Tooltip label="List, hide and pull apart the parts" align="start" side="bottom">
+                {(describedBy) => (
+                  <button
+                    type="button"
+                    disabled={!stlBuffer}
+                    aria-pressed={apart.isListOpen}
+                    aria-describedby={describedBy}
+                    onClick={() => apart.setListOpen(!apart.isListOpen)}
+                    className="btn btn-tool bg-surface"
+                  >
+                    Parts
+                  </button>
+                )}
+              </Tooltip>
+            )}
+            {takeApart && (
+              <Tooltip label="Cut the model open to see inside" align="start" side="bottom">
+                {(describedBy) => (
+                  <button
+                    type="button"
+                    disabled={!stlBuffer}
+                    aria-pressed={apart.section !== null}
+                    aria-describedby={describedBy}
+                    onClick={apart.toggleSection}
+                    className="btn btn-tool bg-surface"
+                  >
+                    Section
+                  </button>
+                )}
+              </Tooltip>
+            )}
             <p role="status" className="viewport-hint">
               {isDrawing && lassoHint}
             </p>
           </div>
         )}
-        {measure.active && stlBuffer && (
-          <MeasurePanel
-            features={measure.features}
-            picks={measure.picks}
-            between={measure.between}
-            onPick={measure.pick}
-          />
+        {stlBuffer && (
+          <div ref={panelsRef} className="viewport-panels">
+            {measure.active && (
+              <MeasurePanel
+                features={measure.features}
+                picks={measure.picks}
+                between={measure.between}
+                onPick={measure.pick}
+              />
+            )}
+            {takeApart && apart.section && bounds && (
+              <SectionPanel section={apart.section} bounds={bounds} onChange={apart.setSection} />
+            )}
+            {takeApart && apart.canExplode && apart.isListOpen && (
+              <PartsPanel
+                parts={parts}
+                hidden={apart.hidden}
+                selected={apart.selected?.name ?? null}
+                explode={apart.explode}
+                onSelect={apart.select}
+                onHide={apart.setHidden}
+                onExplode={(amount) => {
+                  measure.setActive(false);
+                  apart.setExplode(amount);
+                }}
+              />
+            )}
+          </div>
+        )}
+        {stlBuffer && (
+          <div className="viewport-notes">
+            {stress && <StressLegend stress={stress} />}
+            {apart.selected && !apart.isListOpen && (
+              <p role="status" className="viewport-hint">
+                <span className="font-semibold">{apart.selected.name}</span>{" "}
+                <span className="font-mono">{partSize(apart.selected)}</span>
+              </p>
+            )}
+          </div>
         )}
         {problem && (
           <p role="alert" className="alert absolute inset-0 flex items-center justify-center p-8">

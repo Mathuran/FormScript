@@ -28,6 +28,8 @@ export interface MarkedPatch extends Bounds {
 export interface SelectionPayload {
   /** The number shown to the user, from 1 to `MAX_SELECTIONS`. */
   id: number;
+  /** The named part it is on. Absent when the model is one part. */
+  part?: string;
   /** The patch of surface inside the outline, which can be a small part of a large face. */
   marked: MarkedPatch;
   /** Null when the outline marks a spot on a larger face. */
@@ -111,8 +113,9 @@ const describeBounds = ({ min, max, centre }: Bounds) =>
   `from [${min.join(", ")}] to [${max.join(", ")}], centre [${centre.join(", ")}]`;
 
 /** A marked part's measurements for an AI, one per line. */
-export function describeSelection({ marked, faces, view }: SelectionPayload) {
+export function describeSelection({ part, marked, faces, view }: SelectionPayload) {
   return [
+    ...(part ? [`part: ${part}`] : []),
     `marked area: ${describeBounds(marked)}`,
     `marked area faces ${describeFacing(marked.normal)}`,
     ...(faces

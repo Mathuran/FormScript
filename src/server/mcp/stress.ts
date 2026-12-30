@@ -1,15 +1,20 @@
 import { Buffer } from "node:buffer";
+import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import { env } from "cloudflare:workers";
 import * as z from "zod";
 import { readDesign, stressSetup } from "../../lib/design";
+import { partStl } from "../../lib/kernel";
 import { MATERIAL_PROPERTIES } from "../../lib/materials";
+import { VIEWER_URI } from "../../lib/viewer";
+import { storeExport } from "../exports";
 import { stressOnServer } from "../kernel";
-import { partStl } from "../kernel/stress";
 import { workspace } from "../workspace";
 import { getVersion } from "../workspace/versions";
 import { READ_ONLY } from "./annotations";
+import { viewerModel } from "./viewer";
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import type { MaterialProperties } from "../../lib/materials";
+import type { ViewerStress } from "../../lib/viewer";
 import type { StressReport } from "../kernel/stress";
 import type { ModelRow } from "../sharing";
 import type { Actor } from "../workspace";
@@ -94,13 +99,15 @@ export function registerStressTest(
   actor: Actor,
   findVisible: (ref: string) => Promise<ModelRow | null>,
 ) {
-  server.registerTool(
+  registerAppTool(
+    server,
     "stress_test",
     {
       title: "Stress test a part",
       description:
-        'Estimates how far one part bends under a load, where stress peaks and how close it is to breaking, with a picture. Say where the part is held and where it is loaded, each as a side of the part ("-x", "+z") or a box in millimetres in the model\'s coordinates, plus the force in newtons (1 kg weighs about 10 N, so a 2 kg weight pushing down is [0, 0, -20]). A side means the material at that very end of the part, so use a box for a hole, a hook or part of a face. Or pass `test` to run a setup saved under stressTests in formscript.json. Always tell the user that the result is an estimate, with its warnings and what it leaves out.',
+        'Estimates how far one part bends under a load, where stress peaks and how close it is to breaking, with a picture. Hosts that support MCP Apps also show the part in 3D, coloured by stress. Say where the part is held and where it is loaded, each as a side of the part ("-x", "+z") or a box in millimetres in the model\'s coordinates, plus the force in newtons (1 kg weighs about 10 N, so a 2 kg weight pushing down is [0, 0, -20]). A side means the material at that very end of the part, so use a box for a hole, a hook or part of a face. Or pass `test` to run a setup saved under stressTests in formscript.json. Always tell the user that the result is an estimate, with its warnings and what it leaves out.',
       annotations: READ_ONLY,
+      _meta: { ui: { resourceUri: VIEWER_URI } },
       inputSchema: z.object({
         model_id: z
           .string()
@@ -216,7 +223,17 @@ export function registerStressTest(
         warnings: warningsFor(report, material),
         leavesOut: LEAVES_OUT,
       };
+      const [view, values] = await Promise.all([
+        viewerModel(model, actor, version, files, result),
+        storeExport(outcome.triangleStress, `${model.title} ${part.name}`, version, "stress"),
+      ]);
+      const stress: ViewerStress = {
+        part: part.name,
+        valuesUrl: values.url,
+        peakMpa: report.peakStressMpa,
+      };
       return {
+        structuredContent: { model: { ...view, stress } },
         content: [
           { type: "text", text: JSON.stringify(summary, null, 2) },
           {

@@ -22,3 +22,14 @@ export async function meshFile(
     bytes: format === "3mf" ? await stlToThreeMf(stl, title) : stl,
   };
 }
+
+/** Saves a file through a download link. Browser only. */
+export function downloadFile({ name, mimeType, bytes }: MeshFile) {
+  const url = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  // Some browsers read the blob after click() returns.
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

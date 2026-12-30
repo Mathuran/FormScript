@@ -92,6 +92,9 @@ const RESPONSE_FORMAT = {
   },
 } as const;
 
+/** As long as a name in formscript.json can be. */
+const MAX_PART_NAME_LENGTH = 40;
+
 function readPatch(input: unknown): MarkedPatch {
   if (!isRecord(input)) throw new Error("Expected a marked area.");
   return { ...readBounds(input), normal: readVec3(input, "normal") };
@@ -102,6 +105,7 @@ function readSelection(input: unknown): SelectionPayload {
   const { faces } = input;
   return {
     id: readNumber(input, "id"),
+    ...(input.part !== undefined && { part: readText(input, "part", MAX_PART_NAME_LENGTH) }),
     marked: readPatch(input.marked),
     faces: isRecord(faces)
       ? {
