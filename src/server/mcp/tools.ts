@@ -12,6 +12,7 @@ import {
   MAX_IMAGE_SIZE,
   MIN_IMAGE_SIZE,
   VIEW_NAMES,
+  partStl,
 } from "../../lib/kernel";
 import { VISIBILITIES } from "../../lib/sharing";
 import { unifiedDiff } from "../../lib/line-diff";
@@ -24,6 +25,7 @@ import { findReadable, forkReadable, searchGallery, setVisibility, shareUrl } fr
 import { createModel, revert, workspace } from "../workspace";
 import { getHead, getVersion, listVersions, readFiles } from "../workspace/versions";
 import { IDEMPOTENT_WRITE, PUBLISH, READ_ONLY, WRITE } from "./annotations";
+import { registerDesign } from "./design";
 import { registerMeasure } from "./measure";
 import { registerPrintCheck } from "./print";
 import { registerStressTest } from "./stress";
@@ -35,6 +37,8 @@ import type { Actor, FileChange, WriteRequest, WriteResult } from "../workspace"
 /** A small picture comes back with every edit, so the agent sees what it changed. */
 const EDIT_PREVIEW_SIZE = 384;
 const DEFAULT_RENDER_SIZE = 768;
+/** How often edit_design starts again when someone else saves at the same moment. */
+const MAX_DESIGN_ATTEMPTS = 4;
 
 const INSTRUCTIONS = `FormScript is a parametric CAD workspace. Models are code that compiles on the server, in one of two kernels: OpenSCAD (the default, .scad files) or build123d (Python, .py files, an OpenCascade B-rep kernel that can also export STEP). Units are millimetres and Z is up.
 
@@ -94,6 +98,7 @@ function describeCompile(result: KernelResult | undefined): Content {
     json({
       compiled: true,
       stats: result.stats,
+      parts: result.parts.map(({ name, stats }) => ({ name, ...stats })),
       warnings: result.diagnostics,
       echo: result.echoes,
       compileMs: result.compileMs,
@@ -445,7 +450,7 @@ export function createFormScriptServer(actor: Actor) {
     {
       title: "Inspect geometry",
       description:
-        "Compiles the current version and returns its bounding box, volume, triangle count, manifold check and parameters, without pictures.",
+        "Compiles the current version and returns its bounding box, volume, triangle count, manifold check and parameters, and the same measurements for each named part, without pictures.",
       inputSchema: z.object({ model_id: anyModel }),
       annotations: READ_ONLY,
     },
@@ -559,7 +564,7 @@ export function createFormScriptServer(actor: Actor) {
     {
       title: "Export a file",
       description:
-        "Compiles the current version and returns a download link, valid for an hour: 3MF or binary STL for 3D printing, or STEP for build123d models.",
+        "Compiles the current version and returns a download link, valid for an hour: 3MF or binary STL for 3D printing, or STEP for build123d models. Pass `part` for one named part as 3MF or STL; a STEP file always holds every part, by name.",
       annotations: READ_ONLY,
       inputSchema: z.object({
         model_id: anyModel,
@@ -569,9 +574,13 @@ export function createFormScriptServer(actor: Actor) {
           .describe(
             "stl (the default), 3mf or step. Prefer 3mf for slicers: it carries units and is smaller. STEP needs a build123d model.",
           ),
+        part: z
+          .string()
+          .optional()
+          .describe("One part's name, from inspect. Leave out for the whole model."),
       }),
     },
-    async ({ model_id, format = "stl" }) => {
+    async ({ model_id, format = "stl", part }) => {
       const model = await findVisible(model_id);
       if (!model) return fail(NOT_VISIBLE);
       const compiled = await workspace(model.id).compileHead(model.id, actor.userId, {
@@ -582,22 +591,48 @@ export function createFormScriptServer(actor: Actor) {
       if (!compiled) return fail("This model has no versions yet.");
       if (!compiled.result.ok) return { isError: true, content: describeCompile(compiled.result) };
       if (format === "step") {
+        if (part !== undefined)
+          return fail("STEP files hold every part, by name. Leave out part, or export 3MF or STL.");
         const step = compiled.result.step;
         if (!step)
           return fail("STEP export needs a build123d model. Other models export 3MF and STL.");
         const link = await storeExport(step, model.title, compiled.version, "step");
         return { content: [json({ version: compiled.version, format, ...link })] };
       }
-      if (format === "3mf") {
-        const threeMf = await stlToThreeMf(compiled.result.stl, model.title);
-        const link = await storeExport(threeMf, model.title, compiled.version, "3mf");
-        return { content: [json({ version: compiled.version, format, ...link })] };
+      const { parts } = compiled.result;
+      const found = parts.find(({ name }) => name === part);
+      if (part !== undefined && !found) {
+        return fail(`No part "${part}". Parts: ${parts.map(({ name }) => name).join(", ")}.`);
       }
-      const link = await storeExport(compiled.result.stl, model.title, compiled.version);
-      return { content: [json({ version: compiled.version, ...link })] };
+      const stl = found ? partStl(compiled.result.stl, found) : compiled.result.stl;
+      const title = found ? `${model.title} ${found.name}` : model.title;
+      const details = { version: compiled.version, ...(found ? { part: found.name } : {}) };
+      if (format === "3mf") {
+        const link = await storeExport(
+          await stlToThreeMf(stl, title),
+          title,
+          compiled.version,
+          "3mf",
+        );
+        return { content: [json({ ...details, format, ...link })] };
+      }
+      const link = await storeExport(stl, title, compiled.version);
+      return { content: [json({ ...details, ...link })] };
     },
   );
 
+  registerDesign(server, async (id, change, note) => {
+    for (let attempt = 1; ; attempt++) {
+      // The version is read before the files, so a save in between is refused, never lost.
+      const model = await findModel(id);
+      if (!model) return fail(NOT_FOUND);
+      const changes = change(await readFiles(env.DB, id));
+      if (typeof changes === "string") return fail(changes);
+      const result = await write(id, { changes, message: note, baseVersion: model.headVersion });
+      const conflicted = !result.ok && result.conflict !== undefined;
+      if (!conflicted || attempt === MAX_DESIGN_ATTEMPTS) return describeWrite(result);
+    }
+  });
   registerPrintCheck(server, actor, findVisible);
   registerStressTest(server, actor, findVisible);
   registerViewer(server, actor, findVisible);

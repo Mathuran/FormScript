@@ -1,5 +1,30 @@
 import { isRecord } from "../../lib/guards";
+import { MAX_PARTS } from "../../lib/kernel";
 import type { Diagnostic, GeometryStats, Point3 } from "../../lib/kernel";
+
+// For example: part = "all"; // [all, base, lid]
+const PART_CHOICE = /^[ \t]*part\s*=\s*"all"\s*;[ \t]*\/\/[ \t]*\[([^\]\n]*)\]/m;
+const PART_VALUE = /^[A-Za-z0-9 _.-]+$/;
+
+/**
+ * The values of `part` an OpenSCAD model lists besides "all", each of which shows one named part.
+ * Empty for a model without that line, or one set to show a single part. A string says what is
+ * wrong with the line.
+ */
+export function listedParts(source: string): Array<string> | string {
+  const list = PART_CHOICE.exec(source)?.[1];
+  if (list === undefined) return [];
+  // A choice can carry a label, such as [all:Everything, lid:The lid].
+  const values = list.split(",").map((item) => (item.split(":")[0] ?? "").trim());
+  const parts = [...new Set(values)].filter((value) => value !== "all" && value !== "");
+  const odd = parts.find((value) => !PART_VALUE.test(value));
+  if (odd !== undefined)
+    return `"${odd}" is not a usable part name. Use letters, digits and dashes.`;
+  if (parts.length > MAX_PARTS) {
+    return `The model lists ${parts.length} parts, and the limit is ${MAX_PARTS}.`;
+  }
+  return parts;
+}
 
 // For example: ERROR: Parser error: syntax error in file lib/gears.scad, line 12
 const MESSAGE = /^(ERROR|WARNING|DEPRECATED): (.*?)(?: in file "?(.+?)"?, line (\d+))?\s*$/;
@@ -43,12 +68,16 @@ interface StlMesh {
   manifold: boolean;
 }
 
-/** Reads a binary STL: its triangle count, enclosed volume (signed tetrahedra) and whether it is watertight. */
-export function analyzeStl(stl: ArrayBuffer): StlMesh {
+/**
+ * Reads a binary STL, or a run of its triangles: the triangle count, enclosed volume (signed
+ * tetrahedra) and whether it is watertight.
+ */
+export function analyzeStl(stl: ArrayBuffer, first = 0, length?: number): StlMesh {
   const view = new DataView(stl);
   if (stl.byteLength < 84) return { triangles: 0, volume: 0, manifold: false };
-  const count = view.getUint32(80, true);
-  if (84 + count * 50 > stl.byteLength) return { triangles: 0, volume: 0, manifold: false };
+  const count = length ?? view.getUint32(80, true) - first;
+  if (count < 0 || 84 + (first + count) * 50 > stl.byteLength)
+    return { triangles: 0, volume: 0, manifold: false };
   const vertexIds = new Map<string, number>();
   const vertexId = (x: number, y: number, z: number) => {
     const key = `${x},${y},${z}`;
@@ -73,7 +102,7 @@ export function analyzeStl(stl: ArrayBuffer): StlMesh {
   let sixVolume = 0;
   for (let i = 0; i < count; i++) {
     // Skip the 12-byte normal; then three vertices of three little-endian floats.
-    const at = 84 + i * 50 + 12;
+    const at = 84 + (first + i) * 50 + 12;
     const f = (index: number) => view.getFloat32(at + index * 4, true);
     const [ax, ay, az, bx, by, bz, cx, cy, cz] = [
       f(0),

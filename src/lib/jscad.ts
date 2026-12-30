@@ -94,6 +94,16 @@ function collectSolids(value: unknown, into: Array<Geom3>, depth = 0) {
   }
 }
 
+/** Named parts, such as { base: solid, lid: solid }. The preview shows them as one mesh. */
+const partValues = (value: unknown): unknown =>
+  isRecord(value) &&
+  !Array.isArray(value) &&
+  !modeling.geometries.geom3.isA(value) &&
+  !modeling.geometries.geom2.isA(value) &&
+  !modeling.geometries.path2.isA(value)
+    ? Object.values(value)
+    : value;
+
 type Vec3 = [number, number, number];
 
 type Generalize = (options: { snap?: boolean; triangulate?: boolean }, geometry: Geom3) => Geom3;
@@ -174,12 +184,12 @@ export async function buildJscad(source: string, file = "main.js"): Promise<Jsca
     const params = isRecord(exported) ? defaultParameters(exported) : {};
     const result: unknown = await (main as (params: unknown) => unknown)(params);
     const solids: Array<Geom3> = [];
-    collectSolids(result, solids);
+    collectSolids(partValues(result), solids);
     if (solids.length === 0) {
       return {
         ok: false,
         message:
-          "main() returned no 3D shapes. Return a solid, or an array of solids; extrude 2D shapes first.",
+          "main() returned no 3D shapes. Return a solid, an array of solids, or named parts such as { base, lid }; extrude 2D shapes first.",
         echoes,
       };
     }

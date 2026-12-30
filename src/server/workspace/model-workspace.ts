@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { and, eq, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { cadModels, modelFiles, modelVersions } from "../../db/schema";
-import { checkModelFiles } from "../../lib/design";
+import { checkModelFiles, designWarnings } from "../../lib/design";
 import { MAX_IMAGE_SIZE } from "../../lib/kernel";
 import { parseParameters, updateParameter } from "../../lib/parameters";
 import { compileOnServer } from "../kernel";
@@ -304,7 +304,7 @@ export class ModelWorkspace extends DurableObject<Env> {
       number === model.headVersion &&
       number !== model.thumbnailVersion;
     const thumbnail = needsThumbnail && !options.views.includes("iso");
-    const result = await compileOnServer(userId, modelId, {
+    const compiled = await compileOnServer(userId, modelId, {
       language: model.language,
       files,
       entry,
@@ -314,6 +314,12 @@ export class ModelWorkspace extends DurableObject<Env> {
         MAX_IMAGE_SIZE,
       ),
     });
+    const result = compiled.ok
+      ? {
+          ...compiled,
+          diagnostics: [...compiled.diagnostics, ...designWarnings(files, compiled.parts)],
+        }
+      : compiled;
     if (isOwner) {
       const check = toCheck(result);
       if (check.status !== "skipped") await this.#recordCheck(modelId, number, check);

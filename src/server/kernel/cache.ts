@@ -14,7 +14,7 @@ import type { KernelRequest, KernelResult } from "../../lib/kernel";
  * source, such as new compiler flags or a new field in a stored result. Changes to the kernel
  * image are picked up on their own, through KERNEL_VERSION.
  */
-const COMPILER_REVISION = 1;
+const COMPILER_REVISION = 2;
 
 const digest = (parts: ReadonlyArray<unknown>) =>
   createHash("sha256").update(JSON.stringify(parts)).digest("hex");

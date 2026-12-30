@@ -8,7 +8,7 @@
  */
 import * as z from "zod";
 import { MAX_FILE_LENGTH, MAX_PARTS, PART_NAME, checkFiles } from "./kernel";
-import type { KernelLanguage } from "./kernel";
+import type { Diagnostic, KernelLanguage, PartInfo } from "./kernel";
 
 export const DESIGN_FILE = "formscript.json";
 
@@ -262,4 +262,19 @@ export function unknownParts(
     ),
   );
   return used.filter((use) => !known.has(use.name));
+}
+
+/** Warnings to add to a compile, for a design file that names parts the model does not have. */
+export function designWarnings(
+  files: Record<string, string>,
+  parts: ReadonlyArray<PartInfo>,
+): Array<Diagnostic> {
+  const read = readDesign(files);
+  if (!read.ok) return [{ severity: "warning", message: read.error, file: DESIGN_FILE }];
+  const names = parts.map(({ name: known }) => known);
+  return unknownParts(read.design, names).map(({ path, name: missing }) => ({
+    severity: "warning",
+    message: `${path}: there is no part named "${missing}". Parts: ${names.join(", ")}.`,
+    file: DESIGN_FILE,
+  }));
 }
