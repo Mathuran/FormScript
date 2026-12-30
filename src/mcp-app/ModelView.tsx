@@ -36,7 +36,7 @@ export function ModelView({ stl, shape, theme, ...viewport }: ModelViewProps) {
       {stl && (
         <button
           type="button"
-          className="btn bg-surface absolute top-2 right-2 z-30"
+          className="btn bg-surface absolute top-3 right-3 z-30"
           onClick={() => setTrying(true)}
         >
           Try it
