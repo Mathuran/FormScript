@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { env } from "cloudflare:workers";
+import { isRecord } from "../lib/guards";
 import { SHARE_SLUG } from "../lib/sharing";
 import { getSession } from "../lib/session";
 import {
@@ -55,8 +56,8 @@ export const getSharedModel = createServerFn({ method: "GET" })
   });
 
 function validateGalleryQuery(input: unknown) {
-  if (typeof input !== "object" || input === null) return { q: "", page: 0 };
-  const { q, page } = input as Record<string, unknown>;
+  if (!isRecord(input)) return { q: "", page: 0 };
+  const { q, page } = input;
   return {
     q: typeof q === "string" ? q.slice(0, 200) : "",
     page: typeof page === "number" && Number.isInteger(page) && page >= 0 && page < 1000 ? page : 0,

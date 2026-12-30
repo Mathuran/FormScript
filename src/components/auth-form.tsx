@@ -1,6 +1,7 @@
 import { useHydrated, useLocation, useRouter } from "@tanstack/react-router";
 import { useState } from "react";
 import { authClient } from "../lib/auth-client";
+import { isRecord } from "../lib/guards";
 import { safeNextPath } from "../lib/sharing";
 import { SiteHeader } from "./SiteHeader";
 import type { SubmitEvent } from "react";
@@ -35,7 +36,7 @@ export function isOAuthSearch(search: string) {
 }
 
 function isOAuthContinuation(data: unknown) {
-  return typeof data === "object" && data !== null && "redirect" in data && "url" in data;
+  return isRecord(data) && "redirect" in data && "url" in data;
 }
 
 export function AuthForm({ mode }: { mode: Mode }) {

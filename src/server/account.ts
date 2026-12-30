@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
 import { env } from "cloudflare:workers";
 import { createAuth } from "../lib/auth";
+import { isRecord } from "../lib/guards";
 import { getSession } from "../lib/session";
 import { listConnectedAgents, revokeOAuthApp } from "./agents";
 import type { ConnectedAgent } from "./agents";
@@ -39,8 +40,8 @@ export const createApiKey = createServerFn({ method: "POST" })
   });
 
 function validateRevoke(input: unknown) {
-  if (typeof input !== "object" || input === null) throw new Error("Expected an agent.");
-  const { kind, id } = input as Record<string, unknown>;
+  if (!isRecord(input)) throw new Error("Expected an agent.");
+  const { kind, id } = input;
   if ((kind !== "oauth" && kind !== "key") || typeof id !== "string") {
     throw new Error("Expected an OAuth app or an API key.");
   }

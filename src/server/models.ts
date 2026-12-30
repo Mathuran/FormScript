@@ -4,6 +4,7 @@ import { env } from "cloudflare:workers";
 import { and, desc, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { cadModels } from "../db/schema";
+import { isRecord } from "../lib/guards";
 import { LANGUAGE_INFO, MAX_FILE_LENGTH, isKernelLanguage } from "../lib/kernel";
 import { getSession } from "../lib/session";
 import { LICENSES, isLicense, isVisibility } from "../lib/sharing";
@@ -72,11 +73,8 @@ function validateId(modelId: unknown) {
 }
 
 function validateModel(input: unknown): SaveModelInput {
-  if (typeof input !== "object" || input === null) throw new Error("Expected a model.");
-  const { id, title, scadCode, language, promptHistory, baseVersion } = input as Record<
-    string,
-    unknown
-  >;
+  if (!isRecord(input)) throw new Error("Expected a model.");
+  const { id, title, scadCode, language, promptHistory, baseVersion } = input;
   if (language !== undefined && !isKernelLanguage(language)) {
     throw new Error("Expected openscad, build123d or jscad.");
   }
@@ -222,8 +220,8 @@ export const forkModel = createServerFn({ method: "POST" })
   });
 
 function validateVisibility(input: unknown) {
-  if (typeof input !== "object" || input === null) throw new Error("Expected a visibility.");
-  const { modelId, visibility } = input as Record<string, unknown>;
+  if (!isRecord(input)) throw new Error("Expected a visibility.");
+  const { modelId, visibility } = input;
   if (typeof modelId !== "string" || !isVisibility(visibility)) {
     throw new Error("Expected a model id and private, unlisted or public.");
   }
@@ -240,8 +238,8 @@ export const setModelVisibility = createServerFn({ method: "POST" })
   });
 
 function validateLicense(input: unknown) {
-  if (typeof input !== "object" || input === null) throw new Error("Expected a license.");
-  const { modelId, license } = input as Record<string, unknown>;
+  if (!isRecord(input)) throw new Error("Expected a license.");
+  const { modelId, license } = input;
   if (typeof modelId !== "string" || !isLicense(license)) {
     throw new Error(`Expected a model id and one of ${LICENSES.join(", ")}.`);
   }
@@ -286,8 +284,8 @@ export const getModelHistory = createServerFn({ method: "GET" })
   });
 
 function validateRestore(input: unknown) {
-  if (typeof input !== "object" || input === null) throw new Error("Expected a version.");
-  const { modelId, number } = input as Record<string, unknown>;
+  if (!isRecord(input)) throw new Error("Expected a version.");
+  const { modelId, number } = input;
   if (typeof modelId !== "string" || typeof number !== "number" || !Number.isInteger(number)) {
     throw new Error("Expected a model id and a version number.");
   }
