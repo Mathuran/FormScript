@@ -47,11 +47,12 @@ rest one area per PR.
    `ModelResult<T>` (`src/server/models.ts`), `GenerateScadResult` (`src/server/ai-cad.ts`),
    `PreviewResult` (`src/server/preview.ts`) and `KernelResult` (`src/lib/kernel.ts`).
    Consolidate on one generic in `src/lib/` where the shapes agree.
-2. **One `isRecord` guard.** It lives in `src/lib/guards.ts`. Still to migrate: the private copy
-   in `src/lib/jscad.ts`, and about 25 inline `typeof x !== "object" || x === null` checks, mostly
-   in server validators (`src/server/models.ts`, `share.ts`, `account.ts`, `preview.ts`,
-   `kernel/python-output.ts`) and `src/mcp-app/` (`host.ts`, `Workspace.tsx`). The CLI
-   (`cli/src/`) and `scripts/` are separate programs and keep their own.
+2. **One `isRecord` guard.** It lives in `src/lib/guards.ts`. Never write
+   `value as Record<string, unknown>` after an inline `typeof` check. Still to migrate: the private
+   copy in `src/lib/jscad.ts`, and 19 inline checks in `src/server/` (`preview.ts`, `api/v1.ts`,
+   `kernel/python-output.ts`), `src/lib/` (`viewer.ts`, `jscad.ts`, `physics/jolt.ts`) and
+   `src/mcp-app/` (`host.ts`, `Workspace.tsx`). The CLI (`cli/src/`) and `scripts/` are separate
+   programs and keep their own.
 3. **A `requireUserId()` helper.** `getSession()` then `?.user.id ?? null` then either a redirect
    (reads) or a `SIGNED_OUT` result (mutations) is repeated across `src/server/*.ts`. A helper
    should make the choice between the two explicit at each call site.
@@ -62,16 +63,18 @@ rest one area per PR.
 ## Repeated mistakes
 
 - **Casting external data.** `JSON.parse(...) as X` and `{ ... } as X` are now lint errors, but the
-  same mistake survives on other sources: `(await response.json()) as T` in `request()` in
+  same mistake survives on other sources: `(await response.json()) as T` in `api()` in
   `cli/src/formscript.ts`, and `fileMap(...) as Record<string, string>` in `src/server/api/v1.ts`.
   Narrow with a type guard instead.
 
 ## Rules not on yet
 
-Violation counts as of 2026-12-21. Turn a rule on in the PR that fixes its last violation.
+Violation counts as of 2026-12-30. Turn a rule on in the PR that fixes its last violation.
 
 - TS `erasableSyntaxOnly`: 2 (parameter properties in `src/server/api/v1.ts`).
-- `@typescript-eslint/no-confusing-void-expression`: 56 in 21 files.
+- `@typescript-eslint/no-unsafe-type-assertion`: 27 in 11 files. Would end the "Casting external
+  data" mistake; about half go away with the `isRecord` migration above.
+- `@typescript-eslint/no-confusing-void-expression`: 84 in 30 files.
 - TS `noPropertyAccessFromIndexSignature`: 148. Grows as guards read `Record<string, unknown>`
   with dot access; decide before it grows further.
-- `curly`: 423. A style call for the owner; do not enable without their say-so.
+- `curly`: 678. A style call for the owner; do not enable without their say-so.

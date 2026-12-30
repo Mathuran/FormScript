@@ -1,6 +1,7 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { EMBED_READY, EMBED_SIGN_IN, isLocalOrigin } from "../../lib/embed";
+import { isRecord } from "../../lib/guards";
 import { getSession } from "../../lib/session";
 import { getEmbedInfo } from "../../server/embed";
 
@@ -54,8 +55,8 @@ function EmbedStudio() {
     function onMessage(event: MessageEvent) {
       if (used || event.source !== window.parent || !trusted(event.origin)) return;
       const data: unknown = event.data;
-      if (typeof data !== "object" || data === null) return;
-      const { type, token } = data as Record<string, unknown>;
+      if (!isRecord(data)) return;
+      const { type, token } = data;
       if (type !== EMBED_SIGN_IN || typeof token !== "string") return;
       used = true;
       signIn(token).catch(() =>
