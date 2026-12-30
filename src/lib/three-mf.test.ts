@@ -56,6 +56,34 @@ describe("stlToThreeMf", () => {
     expect(count(model, /<triangle /g)).toBe(12);
   });
 
+  it("lays named parts out side by side, each as its own object on the bed", async () => {
+    // A lid on a box, as modelled: they share the plane z = 20.
+    const lid = box(40, 30, 3).map(([a, b, c]): Facet => [
+      [a[0], a[1], a[2] + 20],
+      [b[0], b[1], b[2] + 20],
+      [c[0], c[1], c[2] + 20],
+    ]);
+    const size = { x: 0, y: 0, z: 0 };
+    const stats = {
+      boundingBox: { min: size, max: size, size },
+      volume: 0,
+      triangles: 12,
+      manifold: true,
+    };
+    const files = unzip(
+      await stlToThreeMf(toStl([...box(40, 30, 20), ...lid]), "Box", [
+        { name: "base", firstTriangle: 0, triangleCount: 12, stats },
+        { name: "lid", firstTriangle: 12, triangleCount: 12, stats },
+      ]),
+    );
+    const model = files["3D/3dmodel.model"] ?? "";
+    expect(
+      [...model.matchAll(/<object id="(\d)" type="model" name="(\w+)"/g)].map((m) => m[2]),
+    ).toEqual(["base", "lid"]);
+    const offsets = [...model.matchAll(/transform="1 0 0 0 1 0 0 0 1 ([^"]+)"/g)].map((m) => m[1]);
+    expect(offsets).toEqual(["0 0 0", "0 40 -20"]);
+  });
+
   it("refuses an empty model", async () => {
     await expect(stlToThreeMf(toStl([]), "Nothing")).rejects.toThrow("no geometry");
   });

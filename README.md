@@ -203,6 +203,10 @@ browser for the Studio's "Download .3MF" button, and on the server for `export` 
 The Studio's Print check panel runs it in a Web Worker and highlights the problem on the model;
 agents get the same report, with coordinates, from `check_printability`.
 
+A model with several named parts is checked part by part, each resting on its own lowest point, and
+its 3MF holds one object per part, laid out side by side for printing. The Studio does not know the
+parts yet, so its panel and download treat the model as one piece.
+
 | Check       | Flags                                                                                                               |
 | ----------- | ------------------------------------------------------------------------------------------------------------------- |
 | Watertight  | Holes, hairline cracks, and parts that meet only along an edge                                                      |

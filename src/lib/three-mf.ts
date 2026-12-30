@@ -1,4 +1,6 @@
+import { partStl } from "./kernel";
 import { readMesh } from "./mesh";
+import type { PartInfo } from "./kernel";
 import type { Mesh } from "./mesh";
 
 /**
@@ -28,11 +30,42 @@ const decimal = (value: number) => String(Number(value.toPrecision(9)));
 
 const LINES_PER_CHUNK = 4096;
 
-/** The model part, in pieces, so a large mesh is never one huge string. */
-function* modelXml({ vertices, triangles, bounds }: Mesh, title: string): Generator<string> {
-  const name = escapeXml(title);
-  yield `<?xml version="1.0" encoding="UTF-8"?>
-<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><metadata name="Title">${name}</metadata><metadata name="Application">FormScript</metadata><resources><object id="1" type="model" name="${name}"><mesh><vertices>`;
+interface PlacedObject {
+  name: string;
+  mesh: Mesh;
+  /** Added to every vertex, to put the object on the bed. */
+  offset: readonly [x: number, y: number, z: number];
+}
+
+/** Room for a brim around each part. */
+const PART_GAP = 10;
+
+/**
+ * Lays objects out on the bed in rows, each resting on its lowest point. Parts are modelled where
+ * they sit in the assembly, such as a lid on its box, which is not how they print.
+ */
+function layOut(objects: ReadonlyArray<{ name: string; mesh: Mesh }>): Array<PlacedObject> {
+  const sizes = objects.map(({ mesh }) => mesh.bounds.size);
+  const area = sizes.reduce((sum, { x, y }) => sum + (x + PART_GAP) * (y + PART_GAP), 0);
+  const rowWidth = Math.max(Math.sqrt(area), ...sizes.map(({ x }) => x));
+  let [x, y, rowDepth] = [0, 0, 0];
+  return objects.map(({ name, mesh }) => {
+    const { min, size } = mesh.bounds;
+    if (x > 0 && x + size.x > rowWidth) {
+      y += rowDepth + PART_GAP;
+      [x, rowDepth] = [0, 0];
+    }
+    // The specification wants placed objects to have no negative coordinates.
+    const placed = { name, mesh, offset: [x - min.x, y - min.y, -min.z] as const };
+    x += size.x + PART_GAP;
+    rowDepth = Math.max(rowDepth, size.y);
+    return placed;
+  });
+}
+
+/** One `object` element, in pieces, so a large mesh is never one huge string. */
+function* objectXml({ vertices, triangles }: Mesh, id: number, name: string): Generator<string> {
+  yield `<object id="${id}" type="model" name="${escapeXml(name)}"><mesh><vertices>`;
   let lines: Array<string> = [];
   for (let at = 0; at < vertices.length; at += 3) {
     const [x = 0, y = 0, z = 0] = vertices.subarray(at, at + 3);
@@ -54,10 +87,18 @@ function* modelXml({ vertices, triangles, bounds }: Mesh, title: string): Genera
       lines = [];
     }
   }
-  // The specification wants the placed model to have no negative coordinates.
-  const { x, y, z } = bounds.min;
-  const offset = [-x, -y, -z].map((value) => decimal(value + 0)).join(" ");
-  yield `${lines.join("")}</triangles></mesh></object></resources><build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 ${offset}"/></build></model>`;
+  yield `${lines.join("")}</triangles></mesh></object>`;
+}
+
+function* modelXml(objects: ReadonlyArray<PlacedObject>, title: string): Generator<string> {
+  yield `<?xml version="1.0" encoding="UTF-8"?>
+<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><metadata name="Title">${escapeXml(title)}</metadata><metadata name="Application">FormScript</metadata><resources>`;
+  for (const [index, { mesh, name }] of objects.entries()) yield* objectXml(mesh, index + 1, name);
+  const items = objects.map(({ offset }, index) => {
+    const move = offset.map((value) => decimal(value + 0)).join(" ");
+    return `<item objectid="${index + 1}" transform="1 0 0 0 1 0 0 0 1 ${move}"/>`;
+  });
+  yield `</resources><build>${items.join("")}</build></model>`;
 }
 
 const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, byte) => {
@@ -145,13 +186,24 @@ async function zip(files: ReadonlyArray<{ path: string; chunks: Iterable<string>
   return new Blob([...body, ...directory, end]).arrayBuffer();
 }
 
-/** Converts a compiled model's binary STL to 3MF. Throws if the STL has no geometry. */
-export async function stlToThreeMf(stl: ArrayBuffer, title: string): Promise<ArrayBuffer> {
-  const mesh = readMesh(stl);
-  if (!mesh) throw new Error("The model has no geometry to export.");
+/**
+ * Converts a compiled model's binary STL to 3MF. With several `parts`, each becomes its own object,
+ * laid out side by side for printing. Throws if the STL has no geometry.
+ */
+export async function stlToThreeMf(
+  stl: ArrayBuffer,
+  title: string,
+  parts: ReadonlyArray<PartInfo> = [],
+): Promise<ArrayBuffer> {
+  const pieces =
+    parts.length > 1
+      ? parts.map((part) => ({ name: part.name, mesh: readMesh(partStl(stl, part)) }))
+      : [{ name: title, mesh: readMesh(stl) }];
+  const objects = pieces.flatMap(({ name, mesh }) => (mesh ? [{ name, mesh }] : []));
+  if (objects.length === 0) throw new Error("The model has no geometry to export.");
   return zip([
     { path: "[Content_Types].xml", chunks: [CONTENT_TYPES] },
     { path: "_rels/.rels", chunks: [RELATIONSHIPS] },
-    { path: "3D/3dmodel.model", chunks: modelXml(mesh, title) },
+    { path: "3D/3dmodel.model", chunks: modelXml(layOut(objects), title) },
   ]);
 }

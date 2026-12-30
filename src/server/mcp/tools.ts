@@ -564,7 +564,7 @@ export function createFormScriptServer(actor: Actor) {
     {
       title: "Export a file",
       description:
-        "Compiles the current version and returns a download link, valid for an hour: 3MF or binary STL for 3D printing, or STEP for build123d models. Pass `part` for one named part as 3MF or STL; a STEP file always holds every part, by name.",
+        "Compiles the current version and returns a download link, valid for an hour: 3MF or binary STL for 3D printing, or STEP for build123d models. A 3MF of a model with several named parts lays them out side by side for printing, each as its own object. Pass `part` for one named part as 3MF or STL; a STEP file always holds every part, by name.",
       annotations: READ_ONLY,
       inputSchema: z.object({
         model_id: anyModel,
@@ -609,7 +609,7 @@ export function createFormScriptServer(actor: Actor) {
       const details = { version: compiled.version, ...(found ? { part: found.name } : {}) };
       if (format === "3mf") {
         const link = await storeExport(
-          await stlToThreeMf(stl, title),
+          await stlToThreeMf(stl, title, found ? [] : parts),
           title,
           compiled.version,
           "3mf",
