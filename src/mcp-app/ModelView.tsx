@@ -42,7 +42,7 @@ export function ModelView({ stl, shape, theme, onBuild, ...viewport }: ModelView
         {...viewport}
       />
       {stl && (
-        <div className="absolute top-3 right-3 z-30 flex gap-2">
+        <div className="absolute top-3 right-3 z-30 flex items-end gap-2 max-sm:flex-col-reverse">
           {onBuild && (
             <button type="button" className="btn bg-surface" onClick={onBuild}>
               Build it

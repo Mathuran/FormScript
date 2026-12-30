@@ -1,4 +1,5 @@
 /** How a build plan reads, in the Build it view and as text. Safe in the browser. */
+import { partSize } from "./take-apart";
 import type { BuildStep, Design } from "./design";
 import type { ViewerBuild, ViewerPart } from "./viewer";
 
@@ -39,14 +40,6 @@ export function partsWithoutStep(
 ): Array<string> {
   const used = new Set(steps.flatMap(({ parts }) => parts ?? []));
   return partNames.filter((name) => !used.has(name));
-}
-
-const millimetres = (value: number) => String(Math.round(value * 10) / 10);
-
-/** Such as "40 × 30 × 12.5 mm". */
-export function partSize({ stats }: Pick<ViewerPart, "stats">): string {
-  const { x, y, z } = stats.boundingBox.size;
-  return `${[x, y, z].map(millimetres).join(" × ")} mm`;
 }
 
 const indent = (text: string) => text.replace(/\n/g, "\n   ");

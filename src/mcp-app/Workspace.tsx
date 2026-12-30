@@ -16,6 +16,7 @@ import {
   structured,
   textOf,
 } from "./host";
+import { BuildIt } from "./BuildIt";
 import { ModelView } from "./ModelView";
 import { SpotBar } from "./SpotBar";
 import { canSendRequests, describeSpots, sendSpotRequest } from "./spot-request";
@@ -107,7 +108,7 @@ const FOLLOW_SLOW_MS = 15_000;
 const SENDING = "Sending to the chat…";
 const SENT = "Sent to the chat. The change shows here once it is saved.";
 
-const PANELS = ["library", "sliders", "code", "versions", "share"] as const;
+const PANELS = ["library", "sliders", "code", "versions", "share", "build"] as const;
 type Panel = (typeof PANELS)[number];
 
 function isPanel(value: unknown): value is Panel {
@@ -175,7 +176,7 @@ function workspaceTools(controls: { current: WorkspaceControls }): Array<AppTool
       name: "show_workspace_panel",
       title: "Show a workspace panel",
       description:
-        "Switches the open FormScript workspace to the library or to the open model's sliders, code, versions or share panel.",
+        "Switches the open FormScript workspace to the library or to the open model's sliders, code, versions, share or build steps panel.",
       inputSchema: {
         type: "object",
         properties: { panel: { type: "string", enum: [...PANELS] } },
@@ -225,6 +226,8 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
   const live = useLiveModel<WorkspaceModel>("workspace");
   const { model, stl, parameters, changed, busy, note, setNote, setBusy, show, partNote } = live;
   const [tab, setTab] = useState<Tab>("sliders");
+  /** The build steps are open in place of the editor. */
+  const [building, setBuilding] = useState(false);
   const [file, setFile] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [opening, setOpening] = useState<string | null>(null);
@@ -249,6 +252,7 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
 
   const present = useCallback(
     async (next: WorkspaceModel, keepTab: boolean) => {
+      if (!keepTab) setBuilding(false);
       await show(next);
       setPending(null);
       setFile((current) =>
@@ -478,6 +482,10 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
     };
   }, [modelId, modelVersion]);
 
+  /** What the mesh on screen came from. A slider preview changes it, unlike `model`. */
+  const onScreen = live.shape ?? model;
+  const build = onScreen?.build ?? null;
+
   const controls = useRef<WorkspaceControls | null>(null);
   controls.current = {
     describe: () =>
@@ -492,7 +500,7 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
             version: model.version,
             language: model.language,
             readOnly: model.readOnly,
-            panel: tab,
+            panel: building && build ? "build" : tab,
             file: file ?? model.entryFile,
             unsavedSliderValues: live.values,
             unsavedFiles: Object.keys(drafts).filter((path) => drafts[path] !== model.files[path]),
@@ -515,6 +523,12 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
       if (model.readOnly && (panel === "versions" || panel === "share")) {
         throw new Error(`Someone else's model has no ${panel} panel.`);
       }
+      if (panel === "build") {
+        if (!build) throw new Error(`${model.title} has no build steps yet.`);
+        setBuilding(true);
+        return "Showing the build steps.";
+      }
+      setBuilding(false);
       setTab(panel);
       return `Showing ${panel}.`;
     },
@@ -534,6 +548,7 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
         const names = [...known.keys()].join(", ") || "none";
         throw new Error(`Nothing moved: ${problems.join("; ")}. Sliders: ${names}.`);
       }
+      setBuilding(false);
       setTab("sliders");
       live.tryValues(update);
       const summary = Object.entries(update)
@@ -652,7 +667,7 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
               key={model.id}
               onSelectPart={live.selectPart}
               firstSelected={live.part?.name ?? null}
-              shape={live.shape ?? model}
+              shape={onScreen ?? model}
               isCompiling={busy}
               tapToTurn
               compact
@@ -841,7 +856,8 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
                 Open in FormScript
               </button>
             )
-          : model.studioUrl && (
+          : model.studioUrl &&
+            !(building && build) && (
               <button
                 type="button"
                 className="btn"
@@ -851,163 +867,185 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
                 Studio
               </button>
             )}
+        {building && build && (
+          <button type="button" className="btn" onClick={() => setBuilding(false)}>
+            Back to 3D
+          </button>
+        )}
         {doneButton}
       </header>
       {status}
-      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,45fr)_minmax(0,55fr)] max-sm:has-[.viewport-panels_.is-wide]:grid-rows-[minmax(0,3fr)_minmax(0,1fr)] sm:grid-cols-[minmax(0,1fr)_22rem] sm:grid-rows-1">
-        <div className="flex min-h-0 flex-col">
-          <div className="min-h-0 flex-1">
-            <ModelView
-              stl={stl}
-              key={model.id}
-              takeApart
-              onSelectPart={live.selectPart}
-              firstSelected={live.part?.name ?? null}
-              shape={live.shape ?? model}
-              isCompiling={busy || opening !== null}
-              theme={theme}
-              compact={isNarrow()}
-              title={model.title}
-              {...(canSendRequests() && {
-                selecting: {
-                  selections: spots,
-                  onSelect: marks.add,
-                  blockedReason: whyMarkingIsBlocked(),
-                },
-              })}
-              {...(download && { onDownload: download })}
-            />
-          </div>
-          {spots.length > 0 && (
-            <SpotBar
-              ids={spots.map(({ id }) => id)}
-              request={request}
-              sending={sending}
-              onChange={setRequest}
-              onRemove={marks.remove}
-              onSend={() => void sendRequest()}
-            />
-          )}
+      {building && build && onScreen ? (
+        <div className="min-h-0 flex-1">
+          <BuildIt
+            stl={stl}
+            key={model.id}
+            model={onScreen}
+            build={build}
+            previewing={changed}
+            theme={theme}
+            fill
+          />
         </div>
-        <section className="border-line flex min-h-0 flex-col border-t sm:border-t-0 sm:border-l">
-          <div role="tablist" className="border-line flex gap-1 overflow-x-auto border-b p-2">
-            {tabs.map((name) => (
-              <button
-                key={name}
-                type="button"
-                role="tab"
-                aria-selected={tab === name}
-                aria-pressed={tab === name}
-                className="btn btn-tool"
-                onClick={() => setTab(name)}
-              >
-                {TAB_LABELS[name]}
-              </button>
-            ))}
-          </div>
-          <div role="tabpanel" className="min-h-0 flex-1 overflow-auto p-3">
-            {tab === "sliders" &&
-              (parameters.length === 0 ? (
-                <p className="text-muted text-sm">
-                  This model has no sliders. Declare a dimension such as{" "}
-                  <code>width = 40; // [10:1:100]</code> to get one.
-                </p>
-              ) : (
-                <>
-                  <ParameterSliders
-                    parameters={parameters}
-                    disabled={busy && !changed}
-                    onChange={live.change}
-                  />
-                  {model.readOnly && changed && (
-                    <p className="text-muted mt-3 text-sm">Fork this model to keep these values.</p>
-                  )}
-                </>
-              ))}
-            {tab === "code" && (
-              <div className="flex h-full min-h-64 flex-col gap-2">
-                <div className="flex items-center gap-2">
-                  {Object.keys(model.files).length > 1 ? (
-                    <label className="min-w-0 flex-1">
-                      <span className="sr-only">File</span>
-                      <select
-                        className="field w-full"
-                        value={currentFile}
-                        onChange={(event) => setFile(event.target.value)}
-                      >
-                        {Object.keys(model.files).map((path) => (
-                          <option key={path} value={path}>
-                            {path}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  ) : (
-                    <span className="label min-w-0 flex-1 truncate">{currentFile}</span>
-                  )}
-                  {!model.readOnly && (
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      disabled={busy || !edited}
-                      onClick={() => void saveCode()}
-                    >
-                      Save
-                    </button>
-                  )}
-                </div>
-                <textarea
-                  aria-label={`Code of ${currentFile}`}
-                  className="field min-h-48 flex-1 resize-none font-mono text-xs leading-relaxed"
-                  spellCheck={false}
-                  readOnly={model.readOnly}
-                  value={source}
-                  onChange={(event) =>
-                    setDrafts((current) => ({ ...current, [currentFile]: event.target.value }))
-                  }
-                />
-              </div>
-            )}
-            {tab === "versions" && (
-              <ol className="divide-line divide-y">
-                {model.versions.map((version) => (
-                  <li key={version.number} className="flex items-start gap-2 py-2">
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm">
-                        <span className="font-semibold">v{version.number}</span>{" "}
-                        {version.message || "No message"}
-                      </p>
-                      <p className="text-muted text-xs">
-                        {version.author} · {ago(version.createdAt)}
-                        {version.check === "failed" && " · did not compile"}
-                      </p>
-                    </div>
-                    {version.number !== model.version && (
-                      <button
-                        type="button"
-                        className="btn shrink-0"
-                        disabled={busy}
-                        onClick={() => void restore(version.number)}
-                      >
-                        Restore
-                      </button>
-                    )}
-                  </li>
-                ))}
-              </ol>
-            )}
-            {tab === "share" && (
-              <ShareSettings
+      ) : (
+        <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,45fr)_minmax(0,55fr)] max-sm:has-[.viewport-panels_.is-wide]:grid-rows-[minmax(0,3fr)_minmax(0,1fr)] sm:grid-cols-[minmax(0,1fr)_22rem] sm:grid-rows-1">
+          <div className="flex min-h-0 flex-col">
+            <div className="min-h-0 flex-1">
+              <ModelView
+                stl={stl}
                 key={model.id}
-                current={model.visibility}
-                shareUrl={model.shareUrl}
-                busy={busy}
-                onApply={(visibility) => void share(visibility)}
+                takeApart
+                onSelectPart={live.selectPart}
+                firstSelected={live.part?.name ?? null}
+                shape={onScreen ?? model}
+                isCompiling={busy || opening !== null}
+                theme={theme}
+                compact={isNarrow()}
+                title={model.title}
+                {...(build && { onBuild: () => setBuilding(true) })}
+                {...(canSendRequests() && {
+                  selecting: {
+                    selections: spots,
+                    onSelect: marks.add,
+                    blockedReason: whyMarkingIsBlocked(),
+                  },
+                })}
+                {...(download && { onDownload: download })}
+              />
+            </div>
+            {spots.length > 0 && (
+              <SpotBar
+                ids={spots.map(({ id }) => id)}
+                request={request}
+                sending={sending}
+                onChange={setRequest}
+                onRemove={marks.remove}
+                onSend={() => void sendRequest()}
               />
             )}
           </div>
-        </section>
-      </div>
+          <section className="border-line flex min-h-0 flex-col border-t sm:border-t-0 sm:border-l">
+            <div role="tablist" className="border-line flex gap-1 overflow-x-auto border-b p-2">
+              {tabs.map((name) => (
+                <button
+                  key={name}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === name}
+                  aria-pressed={tab === name}
+                  className="btn btn-tool"
+                  onClick={() => setTab(name)}
+                >
+                  {TAB_LABELS[name]}
+                </button>
+              ))}
+            </div>
+            <div role="tabpanel" className="min-h-0 flex-1 overflow-auto p-3">
+              {tab === "sliders" &&
+                (parameters.length === 0 ? (
+                  <p className="text-muted text-sm">
+                    This model has no sliders. Declare a dimension such as{" "}
+                    <code>width = 40; // [10:1:100]</code> to get one.
+                  </p>
+                ) : (
+                  <>
+                    <ParameterSliders
+                      parameters={parameters}
+                      disabled={busy && !changed}
+                      onChange={live.change}
+                    />
+                    {model.readOnly && changed && (
+                      <p className="text-muted mt-3 text-sm">
+                        Fork this model to keep these values.
+                      </p>
+                    )}
+                  </>
+                ))}
+              {tab === "code" && (
+                <div className="flex h-full min-h-64 flex-col gap-2">
+                  <div className="flex items-center gap-2">
+                    {Object.keys(model.files).length > 1 ? (
+                      <label className="min-w-0 flex-1">
+                        <span className="sr-only">File</span>
+                        <select
+                          className="field w-full"
+                          value={currentFile}
+                          onChange={(event) => setFile(event.target.value)}
+                        >
+                          {Object.keys(model.files).map((path) => (
+                            <option key={path} value={path}>
+                              {path}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : (
+                      <span className="label min-w-0 flex-1 truncate">{currentFile}</span>
+                    )}
+                    {!model.readOnly && (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={busy || !edited}
+                        onClick={() => void saveCode()}
+                      >
+                        Save
+                      </button>
+                    )}
+                  </div>
+                  <textarea
+                    aria-label={`Code of ${currentFile}`}
+                    className="field min-h-48 flex-1 resize-none font-mono text-xs leading-relaxed"
+                    spellCheck={false}
+                    readOnly={model.readOnly}
+                    value={source}
+                    onChange={(event) =>
+                      setDrafts((current) => ({ ...current, [currentFile]: event.target.value }))
+                    }
+                  />
+                </div>
+              )}
+              {tab === "versions" && (
+                <ol className="divide-line divide-y">
+                  {model.versions.map((version) => (
+                    <li key={version.number} className="flex items-start gap-2 py-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm">
+                          <span className="font-semibold">v{version.number}</span>{" "}
+                          {version.message || "No message"}
+                        </p>
+                        <p className="text-muted text-xs">
+                          {version.author} · {ago(version.createdAt)}
+                          {version.check === "failed" && " · did not compile"}
+                        </p>
+                      </div>
+                      {version.number !== model.version && (
+                        <button
+                          type="button"
+                          className="btn shrink-0"
+                          disabled={busy}
+                          onClick={() => void restore(version.number)}
+                        >
+                          Restore
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              )}
+              {tab === "share" && (
+                <ShareSettings
+                  key={model.id}
+                  current={model.visibility}
+                  shareUrl={model.shareUrl}
+                  busy={busy}
+                  onApply={(visibility) => void share(visibility)}
+                />
+              )}
+            </div>
+          </section>
+        </div>
+      )}
     </main>
   );
 }
