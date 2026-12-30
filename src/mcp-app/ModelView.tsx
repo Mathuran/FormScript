@@ -13,10 +13,12 @@ interface ModelViewProps extends Omit<
   /** The parts and joints of the mesh on screen, which a slider preview can change. */
   shape: Pick<ViewerModel, "parts" | "joints" | "physicsUrl">;
   theme: Theme;
+  /** Opens the build steps. Leave out for a design that has none. */
+  onBuild?: () => void;
 }
 
 /** The 3D view of a model, which Try it swaps for the same design in simulated physics. */
-export function ModelView({ stl, shape, theme, ...viewport }: ModelViewProps) {
+export function ModelView({ stl, shape, theme, onBuild, ...viewport }: ModelViewProps) {
   const [trying, setTrying] = useState(false);
   if (trying && stl) {
     return (
@@ -40,13 +42,16 @@ export function ModelView({ stl, shape, theme, ...viewport }: ModelViewProps) {
         {...viewport}
       />
       {stl && (
-        <button
-          type="button"
-          className="btn bg-surface absolute top-3 right-3 z-30"
-          onClick={() => setTrying(true)}
-        >
-          Try it
-        </button>
+        <div className="absolute top-3 right-3 z-30 flex gap-2">
+          {onBuild && (
+            <button type="button" className="btn bg-surface" onClick={onBuild}>
+              Build it
+            </button>
+          )}
+          <button type="button" className="btn bg-surface" onClick={() => setTrying(true)}>
+            Try it
+          </button>
+        </div>
       )}
     </div>
   );

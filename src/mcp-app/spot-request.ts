@@ -4,7 +4,7 @@ import type { SelectionPayload } from "../lib/selection";
 import type { WorkspaceModel } from "../lib/viewer";
 
 /** Hosts may ask the user before posting to the chat, so allow time to answer. */
-const SEND_TIMEOUT_MS = 5 * 60_000;
+export const SEND_TIMEOUT_MS = 5 * 60_000;
 
 export interface SpotRequest {
   model: WorkspaceModel;

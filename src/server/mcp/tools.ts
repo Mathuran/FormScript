@@ -25,6 +25,7 @@ import { findReadable, forkReadable, searchGallery, setVisibility, shareUrl } fr
 import { createModel, revert, workspace } from "../workspace";
 import { getHead, getVersion, listVersions, readFiles } from "../workspace/versions";
 import { IDEMPOTENT_WRITE, PUBLISH, READ_ONLY, WRITE } from "./annotations";
+import { registerBuildPlan } from "./build-plan";
 import { registerDesign } from "./design";
 import { registerMeasure } from "./measure";
 import { registerPrintCheck } from "./print";
@@ -635,6 +636,7 @@ export function createFormScriptServer(actor: Actor) {
   });
   registerPrintCheck(server, actor, findVisible);
   registerStressTest(server, actor, findVisible);
+  registerBuildPlan(server, actor, findVisible);
   registerViewer(server, actor, findVisible);
 
   return server;
