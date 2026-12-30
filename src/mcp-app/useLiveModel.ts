@@ -50,6 +50,7 @@ export function useLiveModel<T extends ViewerModel>(viewName: string) {
     setNote(next.problem);
     if (!next.stlUrl) {
       setStl(null);
+      setShape(null);
       return;
     }
     try {
@@ -81,6 +82,7 @@ export function useLiveModel<T extends ViewerModel>(viewName: string) {
       }
       setModel(next);
       setStl(null);
+      setShape(null);
       const saved = savedState();
       const restore = saved?.modelId === next.id && saved.version === next.version;
       setValues(restore ? saved.values : {});
@@ -99,6 +101,7 @@ export function useLiveModel<T extends ViewerModel>(viewName: string) {
     setPart(null);
     setModel(null);
     setStl(null);
+    setShape(null);
     setValues({});
     setNote(null);
     setBusy(false);

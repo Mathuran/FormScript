@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { partSize } from "../lib/build-plan";
 import { partStl } from "../lib/kernel";
 import { downloadFile, meshFile } from "../lib/mesh-file";
+import { partSize } from "../lib/take-apart";
 import { BuildStage } from "./BuildStage";
 import { app, hostDownload } from "./host";
 import { SEND_TIMEOUT_MS, canSendRequests } from "./spot-request";
@@ -51,8 +51,12 @@ export function BuildIt({ stl, model, build, previewing, theme, fill }: BuildItP
             theme={theme}
             tapToTurn={!fill}
           />
-        ) : (
+        ) : model.parts.length > 0 ? (
           <div className="skeleton h-full" />
+        ) : (
+          <p className="text-muted flex h-full items-center justify-center p-8 text-center text-sm">
+            The design has no shape to show right now.
+          </p>
         )}
       </div>
       <section
