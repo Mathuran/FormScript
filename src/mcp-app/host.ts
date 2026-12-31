@@ -4,6 +4,7 @@ import {
   applyHostFonts,
   applyHostStyleVariables,
 } from "@modelcontextprotocol/ext-apps";
+import { isRecord } from "../lib/guards";
 import type { MeshFile } from "../lib/mesh-file";
 import type { McpUiHostContext } from "@modelcontextprotocol/ext-apps";
 
@@ -101,15 +102,15 @@ interface OpenAiGlobals {
 
 function openAi(): OpenAiGlobals | null {
   const value: unknown = Reflect.get(window, "openai");
-  return typeof value === "object" && value !== null ? value : null;
+  return isRecord(value) ? value : null;
 }
 
 export function savedState(): SavedState | null {
   const state = openAi()?.widgetState;
-  if (typeof state !== "object" || state === null) return null;
-  const { modelId, version, values } = state as Record<string, unknown>;
+  if (!isRecord(state)) return null;
+  const { modelId, version, values } = state;
   if (typeof modelId !== "string" || typeof version !== "number") return null;
-  if (typeof values !== "object" || values === null) return null;
+  if (!isRecord(values)) return null;
   const numbers = Object.entries(values).filter(
     (entry): entry is [string, number] => typeof entry[1] === "number",
   );
@@ -145,8 +146,7 @@ export function textOf(result: ToolResult) {
 /** A field of a tool result's structured content. */
 export function structured(result: ToolResult, key: string): unknown {
   const content = result.structuredContent;
-  if (typeof content !== "object" || content === null) return undefined;
-  return (content as Record<string, unknown>)[key];
+  return isRecord(content) ? content[key] : undefined;
 }
 
 /** Calls one of this server's tools from the view, and throws its message if it failed. */

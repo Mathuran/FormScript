@@ -1,3 +1,4 @@
+import { isRecord } from "./guards";
 import type { BuildItem, BuildStep, Design, Joint, Material } from "./design";
 import type { PartInfo } from "./kernel";
 import type { ScadParameter } from "./scad-params";
@@ -90,13 +91,12 @@ export interface ViewerModel {
 }
 
 export function isViewerModel(value: unknown): value is ViewerModel {
-  if (typeof value !== "object" || value === null) return false;
-  const model = value as Record<string, unknown>;
+  if (!isRecord(value)) return false;
   return (
-    typeof model.id === "string" &&
-    typeof model.title === "string" &&
-    typeof model.version === "number" &&
-    Array.isArray(model.parameters)
+    typeof value.id === "string" &&
+    typeof value.title === "string" &&
+    typeof value.version === "number" &&
+    Array.isArray(value.parameters)
   );
 }
 
@@ -136,18 +136,15 @@ export interface WorkspaceModel extends ViewerModel {
 }
 
 export function isWorkspaceModel(value: unknown): value is WorkspaceModel {
-  if (!isViewerModel(value)) return false;
-  const model = value as unknown as Record<string, unknown>;
   return (
-    typeof model.entryFile === "string" &&
-    typeof model.files === "object" &&
-    model.files !== null &&
-    Array.isArray(model.versions)
+    isRecord(value) &&
+    isViewerModel(value) &&
+    typeof value.entryFile === "string" &&
+    isRecord(value.files) &&
+    Array.isArray(value.versions)
   );
 }
 
 export function isWorkspaceSummary(value: unknown): value is WorkspaceSummary {
-  if (typeof value !== "object" || value === null) return false;
-  const row = value as Record<string, unknown>;
-  return typeof row.id === "string" && typeof row.title === "string";
+  return isRecord(value) && typeof value.id === "string" && typeof value.title === "string";
 }

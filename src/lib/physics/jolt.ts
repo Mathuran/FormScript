@@ -1,3 +1,4 @@
+import { isRecord } from "../guards";
 import type JoltFactory from "jolt-physics/asm";
 
 /** The engine once started. Its classes live on it, such as `jolt.Vec3`. */
@@ -18,8 +19,7 @@ let engine: Promise<Jolt> | undefined;
 
 async function start(url: string) {
   const module: unknown = await import(/* @vite-ignore */ url);
-  const factory =
-    typeof module === "object" && module !== null && "default" in module ? module.default : null;
+  const factory = isRecord(module) && "default" in module ? module.default : null;
   if (!isFactory(factory)) throw new Error("The physics engine did not load.");
   // The engine object is its own thenable in some builds, so hand it over once it is ready.
   return factory();

@@ -4,6 +4,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { cadModels, user } from "../../db/schema";
 import { API_KEY_PREFIX, createAuth } from "../../lib/auth";
+import { isRecord } from "../../lib/guards";
 import {
   LANGUAGE_INFO,
   MAX_FILE_LENGTH,
@@ -72,9 +73,7 @@ async function body(request: Request): Promise<Record<string, unknown>> {
   if (text.length > MAX_BODY_BYTES) throw new ApiError(413, "The request is too large.");
   try {
     const parsed: unknown = JSON.parse(text || "{}");
-    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
+    if (isRecord(parsed) && !Array.isArray(parsed)) return parsed;
   } catch {
     // Reported below.
   }
@@ -82,7 +81,7 @@ async function body(request: Request): Promise<Record<string, unknown>> {
 }
 
 function fileMap(value: unknown, allowNull: boolean): Record<string, string | null> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+  if (!isRecord(value) || Array.isArray(value)) {
     throw new ApiError(400, "Expected files as an object of path to source.");
   }
   const files: Record<string, string | null> = {};

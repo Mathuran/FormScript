@@ -1,4 +1,5 @@
 import * as imported from "@jscad/modeling";
+import { isRecord } from "./guards";
 import type Geom3 from "@jscad/modeling/src/geometries/geom3/type";
 
 /**
@@ -24,7 +25,7 @@ const MODELING = "@jscad/modeling";
 type Modeling = typeof imported;
 
 const isModeling = (value: unknown): value is Modeling =>
-  typeof value === "object" && value !== null && "primitives" in value && "geometries" in value;
+  isRecord(value) && "primitives" in value && "geometries" in value;
 
 /**
  * The library is CommonJS. Depending on the bundler or runtime, its exports arrive as the
@@ -66,9 +67,6 @@ function runModule(source: string, file: string): unknown {
   factory(require, record, record.exports);
   return record.exports;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null;
 
 /** The initial values of JSCAD's own `getParameterDefinitions`, if the model has one. */
 function defaultParameters(exported: Record<string, unknown>) {

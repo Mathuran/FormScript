@@ -2,6 +2,7 @@ import { Buffer } from "node:buffer";
 import { createServerFn } from "@tanstack/react-start";
 import { env } from "cloudflare:workers";
 import { readDesign } from "../lib/design";
+import { isRecord } from "../lib/guards";
 import { MAX_FILE_LENGTH } from "../lib/kernel";
 import { getSession } from "../lib/session";
 import { viewerParts } from "../lib/viewer";
@@ -23,8 +24,8 @@ export type PreviewResult =
   | { ok: false; message: string; sourceAtFault: boolean; signIn?: boolean };
 
 function validatePreview(input: unknown): PreviewInput {
-  if (typeof input !== "object" || input === null) throw new Error("Expected a preview request.");
-  const { ref, code } = input as Record<string, unknown>;
+  if (!isRecord(input)) throw new Error("Expected a preview request.");
+  const { ref, code } = input;
   if (typeof ref !== "string" || ref.length > 200) throw new Error("Expected a model.");
   if (typeof code !== "string" || code.length > MAX_FILE_LENGTH) {
     throw new Error(`Expected at most ${MAX_FILE_LENGTH} characters of code.`);
