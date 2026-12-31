@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ParameterSliders } from "../components/ParameterSliders";
 import { useSelections } from "../hooks/useSelections";
+import { isRecord } from "../lib/guards";
 import { MAX_SELECTIONS } from "../lib/selection";
 import { VISIBILITIES, VISIBILITY_LABELS, isVisibility } from "../lib/sharing";
 import { EMBED_READY, EMBED_SIGN_IN } from "../lib/embed";
@@ -33,12 +34,11 @@ export interface WorkspaceData {
 }
 
 export function isWorkspaceData(value: unknown): value is WorkspaceData {
-  if (typeof value !== "object" || value === null) return false;
-  const data = value as Record<string, unknown>;
   return (
-    Array.isArray(data.models) &&
-    data.models.every(isWorkspaceSummary) &&
-    (data.open === null || isWorkspaceModel(data.open))
+    isRecord(value) &&
+    Array.isArray(value.models) &&
+    value.models.every(isWorkspaceSummary) &&
+    (value.open === null || isWorkspaceModel(value.open))
   );
 }
 
@@ -81,12 +81,11 @@ interface EmbeddedStudio {
 }
 
 function isEmbeddedStudio(value: unknown): value is EmbeddedStudio {
-  if (typeof value !== "object" || value === null) return false;
-  const studio = value as Record<string, unknown>;
   return (
-    typeof studio.url === "string" &&
-    typeof studio.origin === "string" &&
-    typeof studio.token === "string"
+    isRecord(value) &&
+    typeof value.url === "string" &&
+    typeof value.origin === "string" &&
+    typeof value.token === "string"
   );
 }
 
@@ -121,11 +120,7 @@ interface Head {
 }
 
 function isHead(value: unknown): value is Head {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as Record<string, unknown>).version === "number"
-  );
+  return isRecord(value) && typeof value.version === "number";
 }
 
 /** What the app tools can do to the open workspace. Refreshed on every render. */
@@ -207,10 +202,10 @@ function workspaceTools(controls: { current: WorkspaceControls }): Array<AppTool
       },
       run: (args) => {
         const values = args.values;
-        if (typeof values !== "object" || values === null) {
+        if (!isRecord(values)) {
           return Promise.reject(new Error('Pass values such as {"width": 80}.'));
         }
-        return Promise.resolve(controls.current.tryValues(values as Record<string, unknown>));
+        return Promise.resolve(controls.current.tryValues(values));
       },
     },
   ];
@@ -595,8 +590,7 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
       if (sent || !studio || !frame || event.source !== frame) return;
       if (event.origin !== studio.origin) return;
       const data: unknown = event.data;
-      if (typeof data !== "object" || data === null) return;
-      if ((data as Record<string, unknown>).type !== EMBED_READY) return;
+      if (!isRecord(data) || data.type !== EMBED_READY) return;
       sent = true;
       frame.postMessage({ type: EMBED_SIGN_IN, token: studio.token }, studio.origin);
     }
