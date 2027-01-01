@@ -37,7 +37,7 @@ function removeEverywhere(start: object, name: string) {
         configurable: false,
       });
     }
-    target = Object.getPrototypeOf(target) as object | null;
+    target = Reflect.getPrototypeOf(target);
   }
 }
 

@@ -26,6 +26,10 @@ export function isKernelLanguage(value: unknown): value is KernelLanguage {
 export const VIEW_NAMES = ["iso", "front", "top", "right"] as const;
 export type ViewName = (typeof VIEW_NAMES)[number];
 
+export function isViewName(value: unknown): value is ViewName {
+  return typeof value === "string" && (VIEW_NAMES as ReadonlyArray<string>).includes(value);
+}
+
 export const MAX_FILES = 20;
 export const MAX_FILE_LENGTH = 60_000;
 /** Named parts in one model. */

@@ -20,6 +20,11 @@ Keep each entry to a few lines with file paths. The scheduled code quality agent
 Newest first, as `date · PR · message`. Delete a notice after 30 days, or sooner once its content
 lives in a section below.
 
+- 2027-01-01 · quality PR · Lint now fails on any cast that narrows a type
+  (`no-unsafe-type-assertion`). Write a guard that checks the value: `isViewName` (`src/lib/kernel.ts`)
+  is new, and `api()` in `cli/src/formscript.ts` takes one for each answer. Call an unknown function
+  with `Reflect.apply`, which returns a value to check. Lint misses `response.json<T>()`, which is the
+  same cast: read it as `unknown`.
 - 2026-12-31 · quality PR · Everything in `src/` now uses `isRecord` (`src/lib/guards.ts`). Do not
   write an inline `typeof value === "object"` check, or cast to `Record<string, unknown>` after one.
   It accepts arrays, so add `!Array.isArray(value)` where a list must be refused.
@@ -61,19 +66,14 @@ rest one area per PR.
 
 ## Repeated mistakes
 
-- **Casting external data.** `JSON.parse(...) as X` and `{ ... } as X` are now lint errors, but the
-  same mistake survives on other sources: `(await response.json()) as T` in `api()` in
-  `cli/src/formscript.ts`, and `fileMap(...) as Record<string, string>` in `src/server/api/v1.ts`.
-  Narrow with a type guard instead.
+None open.
 
 ## Rules not on yet
 
-Violation counts as of 2026-12-31. Turn a rule on in the PR that fixes its last violation.
+Violation counts as of 2027-01-01. Turn a rule on in the PR that fixes its last violation.
 
 - TS `erasableSyntaxOnly`: 2 (parameter properties in `src/server/api/v1.ts`).
-- `@typescript-eslint/no-unsafe-type-assertion`: 11 in 7 files (3 in `cli/src/formscript.ts`).
-  Would end the "Casting external data" mistake.
 - `@typescript-eslint/no-confusing-void-expression`: 105 in 38 files.
-- TS `noPropertyAccessFromIndexSignature`: 150. Grows as guards read `Record<string, unknown>`
+- TS `noPropertyAccessFromIndexSignature`: 151. Grows as guards read `Record<string, unknown>`
   with dot access; decide before it grows further.
-- `curly`: 755. A style call for the owner; do not enable without their say-so.
+- `curly`: 758. A style call for the owner; do not enable without their say-so.

@@ -82,6 +82,7 @@ export default [
         "error",
         { assertionStyle: "as", objectLiteralTypeAssertions: "never" },
       ],
+      "@typescript-eslint/no-unsafe-type-assertion": "error",
       "no-restricted-syntax": [
         "error",
         {

@@ -42,21 +42,16 @@ interface CommonJsModule {
   exports: unknown;
 }
 
-type ModuleFactory = (
-  require: (name: string) => unknown,
-  module: CommonJsModule,
-  exports: unknown,
-) => void;
-
 /**
  * Runs the source as a CommonJS module. Indirect eval with the wrapper on the first line keeps
  * line numbers as written, and `sourceURL` names the file in stack traces.
  */
 function runModule(source: string, file: string): unknown {
   const evaluate = globalThis.eval;
-  const factory = evaluate(
+  const factory: unknown = evaluate(
     `(function (require, module, exports) {${source}\n})\n//# sourceURL=${file}`,
-  ) as ModuleFactory;
+  );
+  if (typeof factory !== "function") throw new Error("The model could not be read as a module.");
   const record: CommonJsModule = { exports: {} };
   const require = (name: string) => {
     if (name === MODELING) return modeling;
@@ -64,7 +59,7 @@ function runModule(source: string, file: string): unknown {
       `Cannot find module "${name}". The browser preview has ${MODELING} only; other files of the model are loaded by the server compile.`,
     );
   };
-  factory(require, record, record.exports);
+  Reflect.apply(factory, undefined, [require, record, record.exports]);
   return record.exports;
 }
 
@@ -180,7 +175,7 @@ export async function buildJscad(source: string, file = "main.js"): Promise<Jsca
       };
     }
     const params = isRecord(exported) ? defaultParameters(exported) : {};
-    const result: unknown = await (main as (params: unknown) => unknown)(params);
+    const result: unknown = await Reflect.apply(main, undefined, [params]);
     const solids: Array<Geom3> = [];
     collectSolids(partValues(result), solids);
     if (solids.length === 0) {
