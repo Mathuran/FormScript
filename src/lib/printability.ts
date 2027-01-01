@@ -499,7 +499,8 @@ function checkWalls(prepared: Prepared, minWall: number): PrintCheck {
     if (!hit || hit.distance > limit * 0.99) continue;
     // Near any sharp edge the far side is close but at an angle. A thin wall's sides are parallel.
     if (dot(facing, normal(hit.triangle)) > -0.9) continue;
-    const at = point.map((value, axis) => value - ((facing[axis] ?? 0) * hit.distance) / 2) as Vec;
+    const middle = (axis: 0 | 1 | 2) => point[axis] - (facing[axis] * hit.distance) / 2;
+    const at: Vec = [middle(0), middle(1), middle(2)];
     thin.push({ at, thickness: hit.distance, triangles: [triangle, hit.triangle] });
   }
   thin.sort((a, b) => a.thickness - b.thickness);

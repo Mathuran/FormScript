@@ -1,3 +1,5 @@
+import { isRecord, isStringRecord } from "../lib/guards";
+
 export interface CompileRequest {
   id: string;
   scadCode: string;
@@ -37,6 +39,9 @@ interface OpenScadModule {
   }) => Promise<OpenScadInstance>;
 }
 
+const isOpenScadModule = (value: unknown): value is OpenScadModule =>
+  isRecord(value) && typeof value.default === "function";
+
 // Full URLs, because Vite's dev server refuses to import root-relative paths from /public,
 // even with @vite-ignore.
 const assetUrl = (file: string) => new URL(`/openscad/${file}`, self.location.origin).href;
@@ -66,7 +71,9 @@ function loadLibrary(library: string) {
       if (!response.ok) {
         throw new Error(`the ${library} library could not be loaded (HTTP ${response.status}).`);
       }
-      return response.json<Record<string, string>>();
+      const bundle: unknown = await response.json();
+      if (!isStringRecord(bundle)) throw new Error(`the ${library} library could not be read.`);
+      return bundle;
     });
     // Forgotten on failure, so the next compile tries again.
     files.catch(() => libraryCache.delete(library));
@@ -102,9 +109,9 @@ async function compile({ id, scadCode }: CompileRequest) {
   }
 
   try {
-    const { default: OpenSCAD } = (await import(
-      /* @vite-ignore */ assetUrl("openscad.js")
-    )) as OpenScadModule;
+    const loaded: unknown = await import(/* @vite-ignore */ assetUrl("openscad.js"));
+    if (!isOpenScadModule(loaded)) throw new Error("its script has no default export to call.");
+    const { default: OpenSCAD } = loaded;
     // A fresh instance per compile: callMain cannot safely run twice on the same one.
     const instance = await OpenSCAD({
       noInitialRun: true,

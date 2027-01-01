@@ -12,6 +12,7 @@ import {
   MIN_IMAGE_SIZE,
   VIEW_NAMES,
   isKernelLanguage,
+  isViewName,
 } from "../../lib/kernel";
 import { parseParameters } from "../../lib/parameters";
 import { stlToThreeMf } from "../../lib/three-mf";
@@ -80,18 +81,32 @@ async function body(request: Request): Promise<Record<string, unknown>> {
   throw new ApiError(400, "Send a JSON object.");
 }
 
-function fileMap(value: unknown, allowNull: boolean): Record<string, string | null> {
+function fileEntries(value: unknown): Array<[path: string, source: unknown]> {
   if (!isRecord(value) || Array.isArray(value)) {
     throw new ApiError(400, "Expected files as an object of path to source.");
   }
-  const files: Record<string, string | null> = {};
-  for (const [path, source] of Object.entries(value)) {
-    if (source === null && allowNull) files[path] = null;
-    else if (typeof source === "string" && source.length <= MAX_FILE_LENGTH) files[path] = source;
-    else
-      throw new ApiError(400, `"${path}" must be text of at most ${MAX_FILE_LENGTH} characters.`);
-  }
+  return Object.entries(value);
+}
+
+function sourceText(path: string, source: unknown): string {
+  if (typeof source === "string" && source.length <= MAX_FILE_LENGTH) return source;
+  throw new ApiError(400, `"${path}" must be text of at most ${MAX_FILE_LENGTH} characters.`);
+}
+
+/** The files of a new model, by path. */
+function newFiles(value: unknown) {
+  const files: Record<string, string> = {};
+  for (const [path, source] of fileEntries(value)) files[path] = sourceText(path, source);
   return files;
+}
+
+/** Edits to a model's files, by path. Null deletes the file. */
+function fileChanges(value: unknown) {
+  const changes: Record<string, string | null> = {};
+  for (const [path, source] of fileEntries(value)) {
+    changes[path] = source === null ? null : sourceText(path, source);
+  }
+  return changes;
 }
 
 /** A compile as the CLI prints it. Pictures come back as base64 PNG. */
@@ -140,15 +155,10 @@ async function visible(ref: string, actor: Actor) {
 
 function views(value: unknown): Array<ViewName> {
   if (value === undefined) return ["iso"];
-  if (
-    !Array.isArray(value) ||
-    value.length === 0 ||
-    value.length > 4 ||
-    !value.every((view) => (VIEW_NAMES as ReadonlyArray<unknown>).includes(view))
-  ) {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 4 || !value.every(isViewName)) {
     throw new ApiError(400, `views must list 1 to 4 of ${VIEW_NAMES.join(", ")}.`);
   }
-  return [...new Set(value as Array<ViewName>)];
+  return [...new Set(value)];
 }
 
 type Route = (actor: Actor, request: Request, params: Array<string>) => Promise<Response>;
@@ -199,7 +209,7 @@ const routes: Array<{ method: string; pattern: RegExp; run: Route }> = [
       if (!isKernelLanguage(language)) {
         throw new ApiError(400, "language must be openscad, build123d or jscad.");
       }
-      const files = fileMap(input.files, false) as Record<string, string>;
+      const files = newFiles(input.files);
       const entry =
         typeof input.entry === "string" ? input.entry : LANGUAGE_INFO[language].defaultEntry;
       const created = await createModel(
@@ -246,7 +256,7 @@ const routes: Array<{ method: string; pattern: RegExp; run: Route }> = [
     run: async (actor, request, [modelId = ""]) => {
       await owned(modelId, actor);
       const input = await body(request);
-      const changes = fileMap(input.changes, true);
+      const changes = fileChanges(input.changes);
       if (Object.keys(changes).length === 0) throw new ApiError(400, "changes is empty.");
       const message =
         typeof input.message === "string" && input.message.trim()

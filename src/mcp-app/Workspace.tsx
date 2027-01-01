@@ -135,7 +135,7 @@ interface WorkspaceControls {
  * Tools the agent can call while the workspace is open, so "open my bracket" or "try it 80 wide"
  * changes what the user sees. The definitions never change, so an approval the user saves holds.
  */
-function workspaceTools(controls: { current: WorkspaceControls }): Array<AppTool> {
+function workspaceTools(controls: () => WorkspaceControls): Array<AppTool> {
   return [
     {
       name: "get_workspace_view",
@@ -143,7 +143,7 @@ function workspaceTools(controls: { current: WorkspaceControls }): Array<AppTool
       description:
         "Describes what the user has open in the FormScript workspace: the model, its version, the panel, and slider values or code edits they have not saved.",
       inputSchema: { type: "object", properties: {} },
-      run: () => Promise.resolve(controls.current.describe()),
+      run: () => Promise.resolve(controls().describe()),
     },
     {
       name: "open_model_in_workspace",
@@ -164,7 +164,7 @@ function workspaceTools(controls: { current: WorkspaceControls }): Array<AppTool
         if (typeof args.model_id !== "string") {
           return Promise.reject(new Error("Pass model_id as a string."));
         }
-        return controls.current.openModel(args.model_id);
+        return controls().openModel(args.model_id);
       },
     },
     {
@@ -181,7 +181,7 @@ function workspaceTools(controls: { current: WorkspaceControls }): Array<AppTool
         if (!isPanel(args.panel)) {
           return Promise.reject(new Error(`panel must be one of ${PANELS.join(", ")}.`));
         }
-        return Promise.resolve(controls.current.showPanel(args.panel));
+        return Promise.resolve(controls().showPanel(args.panel));
       },
     },
     {
@@ -205,7 +205,7 @@ function workspaceTools(controls: { current: WorkspaceControls }): Array<AppTool
         if (!isRecord(values)) {
           return Promise.reject(new Error('Pass values such as {"width": 80}.'));
         }
-        return Promise.resolve(controls.current.tryValues(values));
+        return Promise.resolve(controls().tryValues(values));
       },
     },
   ];
@@ -554,8 +554,12 @@ export function Workspace({ initial, host, theme, onToggleFullscreen }: Workspac
   };
 
   useEffect(() => {
-    const ref = controls as { current: WorkspaceControls };
-    setAppTools(workspaceTools(ref));
+    setAppTools(
+      workspaceTools(() => {
+        if (!controls.current) throw new Error("The workspace is still loading.");
+        return controls.current;
+      }),
+    );
     return () => setAppTools([]);
   }, []);
 

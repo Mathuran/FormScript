@@ -28,6 +28,16 @@ class CliError extends Error {}
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
 
+const isString = (value: unknown): value is string => typeof value === "string";
+
+const isNumber = (value: unknown): value is number => typeof value === "number";
+
+const isStringRecord = (value: unknown): value is Record<string, string> =>
+  isRecord(value) && Object.values(value).every(isString);
+
+const isArrayOf = <T>(value: unknown, isItem: (item: unknown) => item is T): value is Array<T> =>
+  Array.isArray(value) && value.every((item: unknown) => isItem(item));
+
 interface Config {
   url: string;
   key: string;
@@ -63,8 +73,10 @@ async function loadConfig(): Promise<Config> {
 // ---------------------------------------------------------------------------------------------
 // HTTP API
 
+// Each answer is checked for the fields the CLI reads and no more, so a newer server can add to it.
+
 interface Diagnostic {
-  severity: "error" | "warning";
+  severity: string;
   message: string;
   file?: string;
   line?: number;
@@ -97,6 +109,96 @@ interface RemoteModel {
   files: Record<string, string>;
 }
 
+interface Account {
+  name: string;
+  email: string;
+  key: string;
+}
+
+interface ListedModel {
+  id: string;
+  title: string;
+  language: string;
+  version: number;
+  visibility: string;
+}
+
+/** A version the server saved or read, and how it compiled. */
+interface CompiledVersion {
+  version: number;
+  compile: Compile | null;
+}
+
+const isDiagnostic = (value: unknown): value is Diagnostic =>
+  isRecord(value) &&
+  isString(value.severity) &&
+  isString(value.message) &&
+  (value.file === undefined || isString(value.file)) &&
+  (value.line === undefined || isNumber(value.line));
+
+function isStats(value: unknown): value is NonNullable<Compile["stats"]> {
+  if (!isRecord(value) || !isRecord(value.boundingBox)) return false;
+  const { size } = value.boundingBox;
+  return (
+    isRecord(size) &&
+    isNumber(size.x) &&
+    isNumber(size.y) &&
+    isNumber(size.z) &&
+    isNumber(value.volume) &&
+    isNumber(value.triangles) &&
+    typeof value.manifold === "boolean"
+  );
+}
+
+const isView = (value: unknown): value is { view: string; png: string } =>
+  isRecord(value) && isString(value.view) && isString(value.png);
+
+const isCompile = (value: unknown): value is Compile =>
+  isRecord(value) &&
+  typeof value.ok === "boolean" &&
+  (value.reason === undefined || isString(value.reason)) &&
+  (value.message === undefined || isString(value.message)) &&
+  (value.errors === undefined || isArrayOf(value.errors, isDiagnostic)) &&
+  (value.warnings === undefined || isArrayOf(value.warnings, isDiagnostic)) &&
+  (value.echo === undefined || isArrayOf(value.echo, isString)) &&
+  (value.log === undefined || isString(value.log)) &&
+  (value.compileMs === undefined || isNumber(value.compileMs)) &&
+  (value.stats === undefined || isStats(value.stats)) &&
+  (value.views === undefined || isArrayOf(value.views, isView));
+
+const isCompiledVersion = (value: unknown): value is CompiledVersion =>
+  isRecord(value) &&
+  isNumber(value.version) &&
+  (value.compile === null || isCompile(value.compile));
+
+const hasId = (value: unknown): value is { id: string } => isRecord(value) && isString(value.id);
+
+const isCreated = (value: unknown): value is CompiledVersion & { id: string } =>
+  hasId(value) && isCompiledVersion(value);
+
+const isAccount = (value: unknown): value is Account =>
+  isRecord(value) && isString(value.name) && isString(value.email) && isString(value.key);
+
+const isListedModel = (value: unknown): value is ListedModel =>
+  isRecord(value) &&
+  isString(value.id) &&
+  isString(value.title) &&
+  isString(value.language) &&
+  isNumber(value.version) &&
+  isString(value.visibility);
+
+const isModelList = (value: unknown): value is { models: Array<ListedModel> } =>
+  isRecord(value) && isArrayOf(value.models, isListedModel);
+
+const isRemoteModel = (value: unknown): value is RemoteModel =>
+  isRecord(value) &&
+  isString(value.id) &&
+  isString(value.title) &&
+  typeof value.readOnly === "boolean" &&
+  isNumber(value.version) &&
+  isString(value.entryFile) &&
+  isStringRecord(value.files);
+
 class ApiError extends CliError {
   constructor(
     readonly status: number,
@@ -106,7 +208,8 @@ class ApiError extends CliError {
   }
 }
 
-async function api<T>(config: Config, method: string, path: string, body?: unknown): Promise<T> {
+/** Calls the API. Throws the server's own message when it refuses. */
+async function send(config: Config, method: string, path: string, body?: unknown) {
   let response: Response;
   try {
     response = await fetch(`${config.url}/api/v1/${path}`, {
@@ -121,13 +224,33 @@ async function api<T>(config: Config, method: string, path: string, body?: unkno
     throw new CliError(`Could not reach ${config.url}.`);
   }
   if (!response.ok) {
-    const data = (await response.json().catch(() => ({}))) as { error?: string };
-    throw new ApiError(response.status, data.error ?? `The server answered ${response.status}.`);
+    const data: unknown = await response.json().catch(() => null);
+    throw new ApiError(
+      response.status,
+      isRecord(data) && isString(data.error)
+        ? data.error
+        : `The server answered ${response.status}.`,
+    );
   }
-  if (response.headers.get("content-type")?.includes("application/json")) {
-    return (await response.json()) as T;
+  return response;
+}
+
+/** Calls the API and checks the JSON it answers with. */
+async function api<T>(
+  config: Config,
+  isAnswer: (value: unknown) => value is T,
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<T> {
+  const response = await send(config, method, path, body);
+  const answer: unknown = await response.json().catch(() => null);
+  if (!isAnswer(answer)) {
+    throw new CliError(
+      `${config.url} sent an answer this CLI does not understand. Check the address, or update the CLI.`,
+    );
   }
-  return (await response.arrayBuffer()) as T;
+  return answer;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -144,9 +267,6 @@ interface Link {
 }
 
 const hash = (source: string) => createHash("sha256").update(source).digest("hex");
-
-const isStringRecord = (value: unknown): value is Record<string, string> =>
-  isRecord(value) && Object.values(value).every((item) => typeof item === "string");
 
 function isLink(value: unknown): value is Link {
   if (!isRecord(value)) return false;
@@ -289,7 +409,7 @@ async function login(values: { key?: string | undefined; url?: string | undefine
     key = (await prompt.question("API key: ")).trim();
     prompt.close();
   }
-  const me = await api<{ name: string; email: string; key: string }>({ url, key }, "GET", "me");
+  const me = await api({ url, key }, isAccount, "GET", "me");
   await mkdir(dirname(configPath()), { recursive: true });
   await writeFile(configPath(), `${JSON.stringify({ url, key }, null, 2)}\n`, { mode: 0o600 });
   await chmod(configPath(), 0o600);
@@ -298,15 +418,7 @@ async function login(values: { key?: string | undefined; url?: string | undefine
 
 async function list() {
   const config = await loadConfig();
-  const { models } = await api<{
-    models: Array<{
-      id: string;
-      title: string;
-      language: string;
-      version: number;
-      visibility: string;
-    }>;
-  }>(config, "GET", "models");
+  const { models } = await api(config, isModelList, "GET", "models");
   if (models.length === 0) out("No models yet. Create one with `formscript create`.");
   for (const model of models) {
     const kernel = ["build123d", "jscad"].includes(model.language) ? model.language : "openscad";
@@ -325,7 +437,7 @@ async function pull(ref: string | undefined, dirArg: string | undefined, force: 
     link = await readLink(dir);
     ref = link.modelId;
   }
-  const model = await api<RemoteModel>(config, "GET", `models/${encodeURIComponent(ref)}`);
+  const model = await api(config, isRemoteModel, "GET", `models/${encodeURIComponent(ref)}`);
   dir ??= resolve(slugify(model.title));
   if (!link && existsSync(join(dir, LINK_FILE))) link = await readLink(dir);
   if (link && link.modelId !== model.id) {
@@ -366,12 +478,11 @@ async function push(dirArg: string | undefined, message: string | undefined) {
     return;
   }
   try {
-    const result = await api<{ version: number; changed: boolean; compile: Compile | null }>(
-      config,
-      "PUT",
-      `models/${link.modelId}/files`,
-      { changes, baseVersion: link.version, ...(message ? { message } : {}) },
-    );
+    const result = await api(config, isCompiledVersion, "PUT", `models/${link.modelId}/files`, {
+      changes,
+      baseVersion: link.version,
+      ...(message ? { message } : {}),
+    });
     await writeLink(dir, { ...link, version: result.version, hashes: hashesOf(local) });
     out(`Pushed ${Object.keys(changes).join(", ")} as v${result.version}.`);
     printCompile(result.compile);
@@ -399,8 +510,9 @@ async function render(
   const id = await target(ref);
   const views = (values.views ?? "iso").split(",").map((view) => view.trim());
   const size = values.size ? Number(values.size) : 768;
-  const result = await api<{ version: number; compile: Compile }>(
+  const result = await api(
     config,
+    isCompiledVersion,
     "POST",
     `models/${encodeURIComponent(id)}/render`,
     { views, size },
@@ -408,7 +520,7 @@ async function render(
   printCompile(result.compile);
   const outDir = resolve(values.out ?? ".");
   await mkdir(outDir, { recursive: true });
-  for (const view of result.compile.views ?? []) {
+  for (const view of result.compile?.views ?? []) {
     const file = join(outDir, `render-v${result.version}-${view.view}.png`);
     await writeFile(file, Buffer.from(view.png, "base64"));
     out(`Wrote ${relative(process.cwd(), file)}`);
@@ -430,7 +542,8 @@ async function exportFile(
       : threeMf || /\.3mf$/i.test(output ?? "")
         ? "3mf"
         : "stl";
-  const bytes = await api<ArrayBuffer>(config, "GET", `models/${encodeURIComponent(id)}/${format}`);
+  const response = await send(config, "GET", `models/${encodeURIComponent(id)}/${format}`);
+  const bytes = await response.arrayBuffer();
   const file = resolve(output ?? `model.${format}`);
   await writeFile(file, Buffer.from(bytes));
   out(`Wrote ${relative(process.cwd(), file)} (${Math.round(bytes.byteLength / 1024)} KB)`);
@@ -460,23 +573,18 @@ async function create(
   const defaultEntry = `main${extension}`;
   const sources = paths.filter((path) => path.endsWith(extension));
   const entryFile = entry ?? (defaultEntry in files ? defaultEntry : (sources[0] ?? defaultEntry));
-  const result = await api<{ id: string; version: number; compile: Compile | null }>(
-    config,
-    "POST",
-    "models",
-    {
-      title,
-      language,
-      // Only the model's own language: a stray script beside .scad files is not part of it.
-      files: Object.fromEntries(
-        [...sources, ...(DESIGN_FILE in files ? [DESIGN_FILE] : [])].map((path) => [
-          path,
-          files[path],
-        ]),
-      ),
-      entry: entryFile,
-    },
-  );
+  const result = await api(config, isCreated, "POST", "models", {
+    title,
+    language,
+    // Only the model's own language: a stray script beside .scad files is not part of it.
+    files: Object.fromEntries(
+      [...sources, ...(DESIGN_FILE in files ? [DESIGN_FILE] : [])].map((path) => [
+        path,
+        files[path],
+      ]),
+    ),
+    entry: entryFile,
+  });
   await writeLink(dir, {
     modelId: result.id,
     title,
@@ -493,11 +601,7 @@ async function create(
 async function fork(ref: string | undefined, dirArg: string | undefined) {
   const config = await loadConfig();
   const id = await target(ref);
-  const created = await api<{ id: string }>(
-    config,
-    "POST",
-    `models/${encodeURIComponent(id)}/fork`,
-  );
+  const created = await api(config, hasId, "POST", `models/${encodeURIComponent(id)}/fork`);
   out(`Forked into ${created.id}.`);
   await pull(created.id, dirArg, false);
 }
@@ -537,7 +641,7 @@ async function watchFolder(dirArg: string | undefined, message: string | undefin
 
   const poll = () =>
     serially(async () => {
-      const remote = await api<RemoteModel>(config, "GET", `models/${link.modelId}`);
+      const remote = await api(config, isRemoteModel, "GET", `models/${link.modelId}`);
       if (remote.version <= link.version) return;
       const changes = localChanges(link, await readLocal(dir, link.entryFile));
       if (Object.keys(changes).length > 0) {
