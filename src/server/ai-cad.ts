@@ -5,6 +5,7 @@ import { isRecord } from "../lib/guards";
 import { AI_LIMIT_USD, reserveSpend, settleSpend } from "./ai-budget";
 import { readBounds, readImage, readNumber, readText, readVec3 } from "./ai-input";
 import { requestCompletion } from "./openrouter";
+import type { Result } from "../lib/result";
 import type { MarkedPatch, SelectionPayload } from "../lib/selection";
 
 const MAX_OUTPUT_TOKENS = 16_000;
@@ -37,9 +38,6 @@ export interface GeneratedModel {
   summary: string;
   scadCode: string;
 }
-
-/** Expected failures are returned, not thrown, so `error` is always safe to show the user. */
-export type GenerateScadResult = { ok: true; model: GeneratedModel } | { ok: false; error: string };
 
 const SYSTEM_PROMPT = `You are an expert OpenSCAD engineer. You write parametric, 3D-printable models.
 
@@ -247,7 +245,7 @@ function parseModel(content: string): GeneratedModel | null {
 
 async function requestModel(
   input: GenerateScadInput,
-): Promise<{ result: GenerateScadResult; costUsd: number | null }> {
+): Promise<{ result: Result<{ model: GeneratedModel }>; costUsd: number | null }> {
   const { completion, costUsd } = await requestCompletion({
     messages: buildMessages(input),
     responseFormat: RESPONSE_FORMAT,
@@ -273,7 +271,7 @@ async function requestModel(
 /** Writes or edits an OpenSCAD model from a prompt, or repairs one that did not compile. */
 export const generateScadFn = createServerFn({ method: "POST" })
   .validator(validateInput)
-  .handler(async ({ data }): Promise<GenerateScadResult> => {
+  .handler(async ({ data }): Promise<Result<{ model: GeneratedModel }>> => {
     const session = await getSession();
     // Not a redirect: leaving the studio would throw away the model on screen.
     if (!session) return { ok: false, error: "Your session has expired. Log in again." };

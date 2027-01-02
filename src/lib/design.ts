@@ -9,6 +9,7 @@
 import * as z from "zod";
 import { MAX_FILE_LENGTH, MAX_PARTS, PART_NAME, checkFiles } from "./kernel";
 import type { Diagnostic, KernelLanguage, PartInfo } from "./kernel";
+import type { Result } from "./result";
 
 export const DESIGN_FILE = "formscript.json";
 
@@ -192,8 +193,6 @@ export const buildPlanInput = {
   items: build.shape.items.unwrap(),
 };
 
-export type DesignResult = { ok: true; design: Design } | { ok: false; error: string };
-
 /** Such as `joints[0].axis`. */
 const pathText = (path: ReadonlyArray<PropertyKey>) =>
   path
@@ -209,7 +208,7 @@ const issueText = (issue: z.core.$ZodIssue) =>
 const MAX_REPORTED = 8;
 
 /** Reads a design file. The error names each field to fix, for a person or an agent. */
-export function parseDesign(source: string): DesignResult {
+export function parseDesign(source: string): Result<{ design: Design }> {
   let value: unknown;
   try {
     value = JSON.parse(source);
@@ -228,7 +227,7 @@ export function parseDesign(source: string): DesignResult {
 }
 
 /** The design file of a model, or an empty design if it has none. */
-export function readDesign(files: Record<string, string>): DesignResult {
+export function readDesign(files: Record<string, string>): Result<{ design: Design }> {
   const source = files[DESIGN_FILE];
   return source === undefined ? { ok: true, design: { version: 1 } } : parseDesign(source);
 }

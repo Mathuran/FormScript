@@ -4,6 +4,7 @@ import { cadModels, modelFiles, modelVersions } from "../../db/schema";
 import { checkModelFiles } from "../../lib/design";
 import { getHead, getVersion } from "./versions";
 import type { KernelLanguage } from "../../lib/kernel";
+import type { Result } from "../../lib/result";
 import type { License } from "../../lib/sharing";
 import type {
   Actor,
@@ -45,7 +46,7 @@ export async function createModel(
   actor: Actor,
   model: NewModel,
   { checkInBackground = true }: { checkInBackground?: boolean } = {},
-): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+): Promise<Result<{ id: string }>> {
   const language = model.language ?? "openscad";
   const problem = checkModelFiles(model.files, model.entry, language);
   if (problem) return { ok: false, error: problem };
