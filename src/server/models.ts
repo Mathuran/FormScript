@@ -22,6 +22,7 @@ import { createModel, revert, workspace } from "./workspace";
 import { getHead, listVersions } from "./workspace/versions";
 import type { Actor } from "./workspace";
 import type { KernelLanguage } from "../lib/kernel";
+import type { Result } from "../lib/result";
 import type { VersionSummary } from "../lib/workspace";
 
 export const MAX_TITLE_LENGTH = 100;
@@ -39,9 +40,6 @@ export interface SaveModelInput {
   /** The version the code on screen was made from. Needed to save over an existing model. */
   baseVersion?: number;
 }
-
-/** Expected failures are returned, not thrown, so `error` is always safe to show the user. */
-export type ModelResult<T> = ({ ok: true } & T) | { ok: false; error: string };
 
 // Mutations return these rather than redirecting, which would discard the model on screen.
 const SIGNED_OUT = { ok: false, error: "Your session has expired. Log in again." } as const;
@@ -164,7 +162,7 @@ export const getModel = createServerFn({ method: "GET" })
  */
 export const saveModel = createServerFn({ method: "POST" })
   .validator(validateModel)
-  .handler(async ({ data }): Promise<ModelResult<{ id: string; version: number }>> => {
+  .handler(async ({ data }): Promise<Result<{ id: string; version: number }>> => {
     const userId = await getUserId();
     if (!userId) return SIGNED_OUT;
 
@@ -213,7 +211,7 @@ export const saveModel = createServerFn({ method: "POST" })
  */
 export const forkModel = createServerFn({ method: "POST" })
   .validator(validateId)
-  .handler(async ({ data: ref }): Promise<ModelResult<{ id: string }>> => {
+  .handler(async ({ data: ref }): Promise<Result<{ id: string }>> => {
     const userId = await getUserId();
     if (!userId) return SIGNED_OUT;
     return forkReadable(studio(userId), ref, MAX_TITLE_LENGTH);
@@ -257,7 +255,7 @@ export const setModelLicense = createServerFn({ method: "POST" })
 
 export const deleteModel = createServerFn({ method: "POST" })
   .validator(validateId)
-  .handler(async ({ data: modelId }): Promise<ModelResult<object>> => {
+  .handler(async ({ data: modelId }): Promise<Result> => {
     const userId = await getUserId();
     if (!userId) return SIGNED_OUT;
 
@@ -295,7 +293,7 @@ function validateRestore(input: unknown) {
 /** Makes an older version current again, as a new version, so nothing is lost. */
 export const restoreVersion = createServerFn({ method: "POST" })
   .validator(validateRestore)
-  .handler(async ({ data: { modelId, number } }): Promise<ModelResult<{ version: number }>> => {
+  .handler(async ({ data: { modelId, number } }): Promise<Result<{ version: number }>> => {
     const userId = await getUserId();
     if (!userId) return SIGNED_OUT;
     if (!(await findOwned(modelId, userId))) return NOT_FOUND;
@@ -310,7 +308,7 @@ export const restoreVersion = createServerFn({ method: "POST" })
  */
 export const exportStep = createServerFn({ method: "POST" })
   .validator(validateId)
-  .handler(async ({ data: modelId }): Promise<ModelResult<{ url: string }>> => {
+  .handler(async ({ data: modelId }): Promise<Result<{ url: string }>> => {
     const userId = await getUserId();
     if (!userId) return SIGNED_OUT;
     const model = await findOwned(modelId, userId);

@@ -5,6 +5,7 @@ import { cadModels, user } from "../../db/schema";
 import { SHARE_SLUG } from "../../lib/sharing";
 import { createModel, workspace } from "../workspace";
 import { readFiles } from "../workspace/versions";
+import type { Result } from "../../lib/result";
 import type { License, Visibility } from "../../lib/sharing";
 import type { Actor } from "../workspace";
 
@@ -68,9 +69,7 @@ export async function setVisibility(
   modelId: string,
   userId: string,
   visibility: Visibility,
-): Promise<
-  { ok: true; visibility: Visibility; shareUrl: string | null } | { ok: false; error: string }
-> {
+): Promise<Result<{ visibility: Visibility; shareUrl: string | null }>> {
   const db = drizzle(env.DB);
   const owned = and(eq(cadModels.id, modelId), eq(cadModels.userId, userId));
   const [model] = await db.select().from(cadModels).where(owned).limit(1);
@@ -116,7 +115,7 @@ export async function setLicense(
   modelId: string,
   userId: string,
   license: License,
-): Promise<{ ok: true; license: License } | { ok: false; error: string }> {
+): Promise<Result<{ license: License }>> {
   const rows = await drizzle(env.DB)
     .update(cadModels)
     .set({ license })
@@ -221,9 +220,13 @@ export function copyTitle(title: string, maxLength: number) {
  * Copies a model the actor can read into the actor's account, with all its files, linked back to
  * the original. The copy starts private.
  */
-export async function forkReadable(actor: Actor, ref: string, maxTitleLength: number) {
+export async function forkReadable(
+  actor: Actor,
+  ref: string,
+  maxTitleLength: number,
+): Promise<Result<{ id: string }>> {
   const found = await findReadable(ref, actor.userId);
-  if (!found) return { ok: false as const, error: "That model does not exist, or it is private." };
+  if (!found) return { ok: false, error: "That model does not exist, or it is private." };
   const { model } = found;
   const by = found.isOwner ? "" : ` by ${await ownerName(model.userId)}`;
   return createModel(actor, {

@@ -5,6 +5,7 @@ import { AI_LIMIT_USD, reserveSpend, settleSpend } from "./ai-budget";
 import { MAX_ISSUES, MAX_ISSUE_LENGTH, MAX_PROMPT_LENGTH } from "./ai-cad";
 import { readImage, readText, readVec3 } from "./ai-input";
 import { requestCompletion } from "./openrouter";
+import type { Result } from "../lib/result";
 import type { Vec3 } from "../lib/selection";
 
 const MAX_OUTPUT_TOKENS = 2_000;
@@ -36,8 +37,6 @@ export interface VisualCheckInput {
 /** What the reviewer concluded. `note` is one sentence for the user. */
 export type VisualVerdict =
   { matches: true; note: string } | { matches: false; note: string; issues: Array<string> };
-
-export type VisualCheckResult = { ok: true; verdict: VisualVerdict } | { ok: false; error: string };
 
 const SYSTEM_PROMPT = `You review 3D models made by an AI from a user's request. The model is OpenSCAD code that compiled, so the question is not whether it is valid but whether it is the object the user asked for.
 
@@ -159,7 +158,7 @@ function parseVerdict(content: string): VisualVerdict | null {
 
 async function requestVerdict(
   input: VisualCheckInput,
-): Promise<{ result: VisualCheckResult; costUsd: number | null }> {
+): Promise<{ result: Result<{ verdict: VisualVerdict }>; costUsd: number | null }> {
   const { completion, costUsd } = await requestCompletion({
     messages: buildMessages(input),
     responseFormat: RESPONSE_FORMAT,
@@ -183,7 +182,7 @@ async function requestVerdict(
  */
 export const checkModelVisuallyFn = createServerFn({ method: "POST" })
   .validator(validateInput)
-  .handler(async ({ data }): Promise<VisualCheckResult> => {
+  .handler(async ({ data }): Promise<Result<{ verdict: VisualVerdict }>> => {
     const session = await getSession();
     if (!session) return { ok: false, error: "Your session has expired. Log in again." };
     if (!(await reserveSpend(session.user.id))) {

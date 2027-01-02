@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { generateScadFn } from "../server/ai-cad";
 import { checkModelVisuallyFn } from "../server/visual-check";
+import type { Result } from "../lib/result";
 import type { ModelSelection } from "../lib/selection";
-import type { GenerateScadInput, GenerateScadResult, GeneratedModel } from "../server/ai-cad";
+import type { GenerateScadInput, GeneratedModel } from "../server/ai-cad";
 import type { VisualVerdict } from "../server/visual-check";
 import type { CompileOutcome } from "./useOpenScadCompiler";
 
@@ -44,8 +45,6 @@ interface GenerateRequest {
   checkVisually: boolean;
 }
 
-type CheckResult = { ok: true; verdict: VisualVerdict } | { ok: false; reason: string };
-
 /** Pictures the compiled model and asks the reviewer about it. Never rejects. */
 async function checkVisually(
   stlBuffer: ArrayBuffer,
@@ -53,13 +52,13 @@ async function checkVisually(
   prompt: string,
   earlierPrompts: ReadonlyArray<string>,
   signal: AbortSignal,
-): Promise<CheckResult> {
+): Promise<Result<{ verdict: VisualVerdict }>> {
   try {
     // Loaded here so Three.js stays out of the server bundle.
     const { renderModelViews } = await import("../lib/model-views");
     const pictures = renderModelViews(stlBuffer);
-    if (!pictures) return { ok: false, reason: "This browser cannot draw the model." };
-    const result = await checkModelVisuallyFn({
+    if (!pictures) return { ok: false, error: "This browser cannot draw the model." };
+    return await checkModelVisuallyFn({
       data: {
         prompt,
         earlierPrompts: earlierPrompts.slice(-MAX_EARLIER_PROMPTS),
@@ -69,9 +68,8 @@ async function checkVisually(
       },
       signal,
     });
-    return result.ok ? result : { ok: false, reason: result.error };
   } catch {
-    return { ok: false, reason: "Could not reach the server." };
+    return { ok: false, error: "Could not reach the server." };
   }
 }
 
@@ -137,7 +135,10 @@ export function useAiCad({ compile, onModel }: UseAiCadOptions) {
       let revisions = 0;
 
       for (;;) {
-        const result: GenerateScadResult = await generateScadFn({ data: input, signal });
+        const result: Result<{ model: GeneratedModel }> = await generateScadFn({
+          data: input,
+          signal,
+        });
         signal.throwIfAborted();
         if (!result.ok) return checked ? await restoreChecked(checked) : fail(result.error);
 
@@ -172,7 +173,7 @@ export function useAiCad({ compile, onModel }: UseAiCadOptions) {
         signal.throwIfAborted();
         if (!check.ok) {
           // The model compiled, so a check that could not run does not undo it.
-          return done(model.summary, { status: "skipped", reason: check.reason });
+          return done(model.summary, { status: "skipped", reason: check.error });
         }
         const revised = revisions > 0;
         const { verdict } = check;

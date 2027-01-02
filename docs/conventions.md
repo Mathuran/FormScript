@@ -20,6 +20,10 @@ Keep each entry to a few lines with file paths. The scheduled code quality agent
 Newest first, as `date · PR · message`. Delete a notice after 30 days, or sooner once its content
 lives in a section below.
 
+- 2027-01-02 · quality PR · A function that can fail in ways the user should hear about returns
+  `Result<{ … }>` (`src/lib/result.ts`), or plain `Result` when success carries nothing. Write it as
+  the return type, not `as const` on each `return`. Keep a union of your own only when a failure
+  carries more than a message, as `WriteResult`, `PreviewResult` and `KernelResult` do.
 - 2027-01-01 · quality PR · Lint now fails on any cast that narrows a type
   (`no-unsafe-type-assertion`). Write a guard that checks the value: `isViewName` (`src/lib/kernel.ts`)
   is new, and `api()` in `cli/src/formscript.ts` takes one for each answer. Call an unknown function
@@ -51,16 +55,10 @@ lives in a section below.
 Each is half-adopted today. New code should use the target pattern, and the agent migrates the
 rest one area per PR.
 
-1. **One `Result` type for expected failures.** `{ ok: true; … } | { ok: false; error: string }` is
-   written out as `ModelResult<T>` (`src/server/models.ts`), `GenerateScadResult`
-   (`src/server/ai-cad.ts`), `VisualCheckResult` (`src/server/visual-check.ts`), `DesignResult`
-   (`src/lib/design.ts`), and inline in `src/server/openrouter.ts`, `src/server/sharing/index.ts`
-   and `src/server/workspace/index.ts`. Consolidate on one generic in `src/lib/`. `PreviewResult`
-   and `KernelResult` fail with more than a message, so they keep their own shape.
-2. **A `requireUserId()` helper.** `getSession()` then `?.user.id ?? null` then either a redirect
+1. **A `requireUserId()` helper.** `getSession()` then `?.user.id ?? null` then either a redirect
    (reads) or a `SIGNED_OUT` result (mutations) is repeated across `src/server/*.ts`. A helper
    should make the choice between the two explicit at each call site.
-3. **zod for server function validators.** `zod` is already a dependency for the MCP tools, but
+2. **zod for server function validators.** `zod` is already a dependency for the MCP tools, but
    every `createServerFn().validator()` is hand-written. TanStack Start accepts Standard Schema
    validators, so shared zod schemas can replace most of them. One server file per PR.
 
@@ -70,10 +68,10 @@ None open.
 
 ## Rules not on yet
 
-Violation counts as of 2027-01-01. Turn a rule on in the PR that fixes its last violation.
+Violation counts as of 2027-01-02. Turn a rule on in the PR that fixes its last violation.
 
 - TS `erasableSyntaxOnly`: 2 (parameter properties in `src/server/api/v1.ts`).
 - `@typescript-eslint/no-confusing-void-expression`: 105 in 38 files.
 - TS `noPropertyAccessFromIndexSignature`: 151. Grows as guards read `Record<string, unknown>`
   with dot access; decide before it grows further.
-- `curly`: 758. A style call for the owner; do not enable without their say-so.
+- `curly`: 759. A style call for the owner; do not enable without their say-so.

@@ -5,6 +5,7 @@ import { createAuth } from "../lib/auth";
 import { isRecord } from "../lib/guards";
 import { getSession } from "../lib/session";
 import { listConnectedAgents, revokeOAuthApp } from "./agents";
+import type { Result } from "../lib/result";
 import type { ConnectedAgent } from "./agents";
 
 const SIGNED_OUT = { ok: false, error: "Your session has expired. Log in again." } as const;
@@ -29,14 +30,14 @@ function validateKeyName(input: unknown) {
 /** Makes an API key. The key itself is returned this once and only its hash is kept. */
 export const createApiKey = createServerFn({ method: "POST" })
   .validator(validateKeyName)
-  .handler(async ({ data: name }) => {
+  .handler(async ({ data: name }): Promise<Result<{ key: string; name: string }>> => {
     const session = await getSession();
     if (!session) return SIGNED_OUT;
     const created = await createAuth(env).api.createApiKey({
       body: { name },
       headers: getRequestHeaders(),
     });
-    return { ok: true as const, key: created.key, name };
+    return { ok: true, key: created.key, name };
   });
 
 function validateRevoke(input: unknown) {
@@ -51,19 +52,17 @@ function validateRevoke(input: unknown) {
 /** Disconnects an OAuth app or deletes an API key. Both stop working at once. */
 export const revokeAgent = createServerFn({ method: "POST" })
   .validator(validateRevoke)
-  .handler(async ({ data: { kind, id } }) => {
+  .handler(async ({ data: { kind, id } }): Promise<Result> => {
     const session = await getSession();
     if (!session) return SIGNED_OUT;
     if (kind === "oauth") {
       const revoked = await revokeOAuthApp(session.user.id, id);
-      return revoked
-        ? { ok: true as const }
-        : { ok: false as const, error: "Already disconnected." };
+      return revoked ? { ok: true } : { ok: false, error: "Already disconnected." };
     }
     try {
       await createAuth(env).api.deleteApiKey({ body: { keyId: id }, headers: getRequestHeaders() });
-      return { ok: true as const };
+      return { ok: true };
     } catch {
-      return { ok: false as const, error: "That key no longer exists." };
+      return { ok: false, error: "That key no longer exists." };
     }
   });

@@ -5,6 +5,7 @@ import { useErrorToast } from "../../components/toast";
 import { VISIBILITY_LABELS } from "../../lib/sharing";
 import { TEMPLATES } from "../../lib/templates";
 import { deleteModel, forkModel, listModels } from "../../server/models";
+import type { Result } from "../../lib/result";
 import type { Visibility } from "../../lib/sharing";
 
 const DATE_FORMAT = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
@@ -114,7 +115,7 @@ function ModelCard({ id, title, updatedAt, visibility }: ModelCardProps) {
   const [isConfirming, setIsConfirming] = useState(false);
 
   /** Runs one change to the library, then reloads it, even after a failure such as "not found". */
-  async function change(request: () => Promise<{ ok: true } | { ok: false; error: string }>) {
+  async function change(request: () => Promise<Result>) {
     setIsBusy(true);
     try {
       const result = await request();
